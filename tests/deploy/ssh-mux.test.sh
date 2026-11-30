@@ -59,6 +59,11 @@ UsePAM no
 StrictModes no
 LogLevel VERBOSE
 EOF
+# OpenSSH 9.8 and later penalise a source address for 90 s when a connection's sshd process dies by a signal (PerSourcePenalties): the dropped-connection cases below kill one
+# on purpose and then connect again at once, so the penalty is switched off where the option exists (an older sshd refuses an unknown option).
+sshd_version="$(ssh -V 2>&1 | sed -n 's/^OpenSSH_\([0-9]*\)\.\([0-9]*\).*/\1 \2/p')"
+set -- $sshd_version
+if [ "${1:-0}" -gt 9 ] || { [ "${1:-0}" -eq 9 ] && [ "${2:-0}" -ge 8 ]; }; then echo "PerSourcePenalties no" >> "$T/server/sshd_config"; fi
 "$SSHD" -D -e -f "$T/server/sshd_config" > "$T/server/sshd.log" 2>&1 &
 SSHD_PID=$!
 for _ in $(seq 1 50); do (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null && break; sleep 0.1; done
