@@ -14,8 +14,39 @@
  *
  * It overwrites a title template or a schema choice a site made on purpose, which is why an existing site reads the drift rows first. A new site's own values come
  * afterwards, in wp-admin.
+ *
+ * Missing tables (opt-in): `eval-file ... rankmath-baseline.php create-missing-tables` creates the Rank Math tables an enabled module needs and the site lacks (404 monitor,
+ * redirections, link counter), by calling Rank Math's own installer for the enabled modules (it uses dbDelta, so a table that exists is left alone), and does nothing else.
+ * Written without dashes because WP-CLI rejects an unknown `--flag` on eval-file. The drift check's row "Rank Math tables present" names what is missing.
  */
 require_once __DIR__ . '/rankmath-standard.php';
+
+if (in_array('create-missing-tables', array_map('strval', $args ?? []), true)) {
+    $missing = pkde_rankmath_missing_tables();
+
+    if ($missing === null) {
+        echo "Rank Math is not active: no tables to create.\n";
+
+        return;
+    }
+
+    if ($missing === []) {
+        echo "No Rank Math table is missing.\n";
+
+        return;
+    }
+
+    \RankMath\Installer::create_tables((array) get_option('rank_math_modules', []));
+    $still = pkde_rankmath_missing_tables() ?? [];
+    echo 'Created: ' . implode(', ', array_diff($missing, $still)) . ".\n";
+
+    if ($still !== []) {
+        echo 'WARN: still missing: ' . implode(', ', $still) . ".\n";
+        exit(1);
+    }
+
+    return;
+}
 
 if (! class_exists('\\RankMath\\Helper')) {
     echo "Rank Math is not active: nothing to set.\n";

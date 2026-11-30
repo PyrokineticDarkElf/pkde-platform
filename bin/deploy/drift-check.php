@@ -679,6 +679,11 @@ function pkde_drift_evaluate(array $f): array
         }
     }
 
+    // Rank Math creates its tables only on a fresh install: a module enabled later, or a site installed by an older version, can lack them and log a database error on every request.
+    if (is_array($f['rankmath_tables_missing'] ?? null)) {
+        $cmp('Rank Math tables present', $f['rankmath_tables_missing'] === [], 'missing: ' . implode(', ', (array) $f['rankmath_tables_missing']) . ': create them with `bash bin/deploy/wp.sh eval-file bin/deploy/rankmath-baseline.php create-missing-tables` (Rank Math\'s own installer, missing tables only)');
+    }
+
     // Search engine signals as the site really answers them: requests the check makes to the site's own address. A probe that did not get a 200
     // (a staging gate, a firewall, no loopback DNS) is a SKIP naming what it got, never a FAIL.
     if (is_array($f['seo_probe'] ?? null)) {
@@ -1383,6 +1388,7 @@ function pkde_drift_collect(): array
         'relevanssi_indexed' => in_array('relevanssi', $active, true) ? pkde_drift_relevanssi_indexed() : null,
         'author_archive' => pkde_drift_author_archive(),
         'seo_probe' => pkde_drift_seo_probe(),
+        'rankmath_tables_missing' => pkde_rankmath_missing_tables(),
         'rankmath_seo' => class_exists('\\RankMath\\Helper') ? ['titles' => (array) get_option('rank-math-options-titles', []), 'post_types' => array_values(array_filter(['page', 'post', 'product'], 'post_type_exists')), 'locale' => get_locale(), 'want_locale' => pkde_rankmath_wanted_locale()] : null,
         'rest_users' => pkde_drift_rest_users_probe(),
         'waf_prepend' => pkde_drift_waf_prepend_facts(),

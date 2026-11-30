@@ -92,6 +92,58 @@ function pkde_rankmath_only(array $args): array
     return ['only' => array_values(array_unique($only)), 'unknown' => array_values(array_unique($unknown))];
 }
 
+/**
+ * The Rank Math tables an enabled module needs (names with the site's table prefix), the way Rank Math's own installer decides (Installer::create_tables): the 404 monitor
+ * has one, redirections two, the link counter two. Rank Math creates them only on a FRESH install, never on an update, so a site that enabled a module later, or was
+ * installed by an older version, can lack them (a site staging logged a database error on every request for a week).
+ *
+ * @param  list<string>  $modules  the slugs in the `rank_math_modules` option
+ * @return array<string, list<string>>  module slug => table names
+ */
+function pkde_rankmath_expected_tables(array $modules, string $prefix): array
+{
+    $map = [
+        '404-monitor' => ['rank_math_404_logs'],
+        'redirections' => ['rank_math_redirections', 'rank_math_redirections_cache'],
+        'link-counter' => ['rank_math_internal_links', 'rank_math_internal_meta'],
+    ];
+    $out = [];
+
+    foreach ($map as $module => $tables) {
+        if (in_array($module, $modules, true)) {
+            $out[$module] = array_map(fn($t) => $prefix . $t, $tables);
+        }
+    }
+
+    return $out;
+}
+
+/**
+ * The expected tables of the enabled modules that do not exist. Null when Rank Math is not loaded. Read only.
+ *
+ * @return list<string>|null
+ */
+function pkde_rankmath_missing_tables(): ?array
+{
+    global $wpdb;
+
+    if (! class_exists('\\RankMath\\Installer') || ! isset($wpdb)) {
+        return null;
+    }
+
+    $missing = [];
+
+    foreach (pkde_rankmath_expected_tables((array) get_option('rank_math_modules', []), $wpdb->prefix) as $tables) {
+        foreach ($tables as $table) {
+            if ($wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $wpdb->esc_like($table))) !== $table) {
+                $missing[] = $table;
+            }
+        }
+    }
+
+    return $missing;
+}
+
 function pkde_rankmath_baseline(array $titles, array $postTypes, array $brand, array $only = []): array
 {
     $want = ['knowledgegraph_type' => 'company'];

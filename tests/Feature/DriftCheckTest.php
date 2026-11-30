@@ -1030,6 +1030,24 @@ it('fails when Acorn\'s cached config in shared storage names a release other th
     expect(pkdeStatuses($facts))->not->toHaveKey('Acorn config cache points at the active release (or none)');
 });
 
+it('knows the Rank Math tables an enabled module needs, with the table prefix, and fails the row when one is missing', function () {
+    expect(pkde_rankmath_expected_tables(['sitemap', 'analytics'], 'wp_'))->toBe([]);
+    expect(pkde_rankmath_expected_tables(['404-monitor', 'redirections', 'link-counter', 'sitemap'], 'fc_'))->toBe([
+        '404-monitor' => ['fc_rank_math_404_logs'],
+        'redirections' => ['fc_rank_math_redirections', 'fc_rank_math_redirections_cache'],
+        'link-counter' => ['fc_rank_math_internal_links', 'fc_rank_math_internal_meta'],
+    ]);
+    expect(pkde_rankmath_missing_tables())->toBeNull(); // no Rank Math loaded in the unit tests
+
+    $facts = pkdeGoodFacts();
+    $facts['rankmath_tables_missing'] = ['fc_rank_math_404_logs', 'fc_rank_math_redirections_cache'];
+    expect(pkdeStatuses($facts)['Rank Math tables present'])->toBe('FAIL');
+    $facts['rankmath_tables_missing'] = [];
+    expect(pkdeStatuses($facts)['Rank Math tables present'])->toBe('PASS');
+    $facts['rankmath_tables_missing'] = null;
+    expect(pkdeStatuses($facts))->not->toHaveKey('Rank Math tables present');
+});
+
 it('judges the WP-CLI the deploy tools ran under: stable passes, a pre-release fails, absent outside WP-CLI is no row', function () {
     $facts = pkdeGoodFacts();
     $facts['wp_cli_version'] = '2.12.0';
