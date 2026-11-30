@@ -78,7 +78,16 @@ case "$*" in *" post")
   # drop-post-N: the connection is cut (the sshd session process is killed, as 20i's gateway closes it) the first N times the post exec is called
   if [ -f "$(dirname "$0")/drop-post" ]; then
     n="$(cat "$(dirname "$0")/drop-post")"
-    if [ "$n" -gt 0 ]; then echo $((n - 1)) > "$(dirname "$0")/drop-post"; kill -9 "$PPID"; sleep 5; fi
+    if [ "$n" -gt 0 ]; then
+      echo $((n - 1)) > "$(dirname "$0")/drop-post"
+      # kill the sshd process that serves this connection (the nearest sshd ancestor), whatever the shell layers in between
+      pid=$$
+      while [ "$pid" -gt 1 ]; do
+        case "$(cat /proc/$pid/comm 2>/dev/null)" in sshd*) kill -9 "$pid"; break ;; esac
+        pid="$(awk '{print $4}' /proc/$pid/stat 2>/dev/null)"; [ -n "$pid" ] || break
+      done
+      sleep 5
+    fi
   fi ;;
 esac
 exit 0
