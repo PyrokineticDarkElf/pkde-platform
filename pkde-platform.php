@@ -46,6 +46,7 @@ function modules(): array
         'restrict-unfiltered-html',
         'safe-svg',
         'schema',
+        'search-hygiene',
         'shortcodes',
         'site-details',
         'staging-safety-net',

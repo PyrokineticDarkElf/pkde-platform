@@ -20,7 +20,7 @@ site). Bedrock's autoloader includes `pkde-platform.php`, which requires every m
 ## Modules
 
 `admin-email-notice`, `cf7`, `coming-soon`, `content-signal`, `disable-comments`, `disable-emoji`, `disable-xmlrpc`, `editor-settings`, `faq`, `google-tag-manager`, `hide-wp-version`, `legal`,
-`login-slug`, `mail`, `media`, `phone-e164`, `relevanssi-woocommerce`, `restrict-unfiltered-html`, `safe-svg`, `schema`, `shortcodes`, `site-details`, `staging-safety-net`, `user-privacy`,
+`login-slug`, `mail`, `media`, `phone-e164`, `relevanssi-woocommerce`, `restrict-unfiltered-html`, `safe-svg`, `schema`, `search-hygiene`, `shortcodes`, `site-details`, `staging-safety-net`, `user-privacy`,
 `woocommerce-import-slug`, `wordfence-local-dns`. Four of them are made of parts, the modules they were before: `cf7` (`cf7-assets-on-demand`, `cf7-editor-preview`, `cf7-form-key`), `mail`
 (`local-mail-guard`, `mailpit-smtp`, `post-smtp-env`, `staging-mail-guard`), `schema` (`local-business-schema`, `product-schema`, `schema-absolute-urls`) and `user-privacy`
 (`author-archives`, `private-usernames`, `rest-users-private`). What each does:

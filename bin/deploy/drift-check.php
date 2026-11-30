@@ -688,9 +688,26 @@ function pkde_drift_evaluate(array $f): array
             return true;
         };
 
+        // the home page's own markup and the comments feed, whatever the environment (a gate or firewall answer is a SKIP, not a FAIL)
+        if (is_array($sp['home_markup'] ?? null) && $reached('Home page markup (SearchAction, speculation rules)', $sp['home'] ?? null)) {
+            $cmp('No SearchAction (sitelinks search box) in the home page JSON-LD (platform module search-hygiene)', ! $sp['home_markup']['search_action'], 'Rank Math prints a WebSite SearchAction: Google crawls its literal ?s={search_term_string} URL; bump pkde/platform to a release with the search-hygiene module');
+            $cmp('Speculation rules are present on the home page (speculative loading)', $sp['home_markup']['speculation_rules'], 'no <script type="speculationrules"> on the home page: is the speculation-rules plugin active on this environment (Plugins > speculation-rules), and are the permalinks pretty?', true);
+        }
+        if (is_array($sp['comments_feed'] ?? null)) {
+            $cf = (int) ($sp['comments_feed']['status'] ?? 0);
+            if (in_array($cf, [0, 401, 403], true)) {
+                $add('SKIP', '/comments/feed/ is not served', 'the probe answered ' . ($cf ?: 'no response') . ' (a gate, a firewall or no loopback): check it from outside');
+            } else {
+                $cmp('/comments/feed/ is not served (410 or a redirect, not 200; platform module search-hygiene)', $cf !== 200, 'the comments feed answers 200: bump pkde/platform to a release with the search-hygiene module (or PKDE_PLATFORM_DISABLE names it)');
+            }
+        }
+
         if ($wpEnvSeo === 'production') {
             if ($reached('Production homepage is indexable', $sp['home'] ?? null)) {
                 $cmp('Production homepage is indexable (no noindex in X-Robots-Tag)', ! $noindex((string) $sp['home']['x_robots']), 'X-Robots-Tag says "' . $sp['home']['x_robots'] . '": a staging .htaccess block or module is live on production');
+            }
+            if ($reached('Production robots.txt carries the Wordfence beacon rule', $sp['robots_txt'] ?? null)) {
+                $cmp('Production robots.txt disallows /*wordfence_lh= (Wordfence beacon; platform module search-hygiene)', str_contains((string) $sp['robots_txt']['body'], 'Disallow: /*wordfence_lh='), 'the rule is missing: bump pkde/platform to a release with the search-hygiene module (or PKDE_PLATFORM_DISABLE names it)');
             }
             if ($reached('Production robots.txt', $sp['robots_txt'] ?? null)) {
                 $cmp('Production robots.txt does not disallow the whole site', preg_match('/^\s*Disallow:\s*\/\s*$/mi', (string) $sp['robots_txt']['body']) !== 1, 'robots.txt says Disallow: / (a staging copy served here?)');
@@ -1174,6 +1191,11 @@ function pkde_drift_seo_probe(): array
     $out['favicon'] = pkde_drift_http(home_url('/favicon.ico'));
     $out['apple_touch'] = pkde_drift_http(home_url('/apple-touch-icon.png'));
     $out['flood'] = pkde_drift_http(add_query_arg(['filter_pkdeprobe' => 'a,b', 'query_type_pkdeprobe' => 'or'], home_url('/')));
+    // what the home page's markup says, read before its body is dropped: the sitelinks search box schema (retired by Google, it made a literal ?s={search_term_string} crawlable)
+    // and the speculative-loading script (speculation-rules plugin or core)
+    $out['home_markup'] = ['search_action' => str_contains($out['home']['body'], '"SearchAction"'), 'speculation_rules' => str_contains($out['home']['body'], 'type="speculationrules"')];
+    $out['comments_feed'] = pkde_drift_http(home_url('/comments/feed/'));
+    $out['comments_feed']['body'] = '';
     $out['favicon']['body'] = $out['apple_touch']['body'] = $out['flood']['body'] = '';
     $out['home']['body'] = '';
     $out['static']['body'] = '';

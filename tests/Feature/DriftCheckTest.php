@@ -608,7 +608,9 @@ function pkdeSeoProbe(array $over = []): array
 {
     return array_replace_recursive([
         'home' => ['status' => 200, 'x_robots' => '', 'body' => '', 'security' => ['x-content-type-options' => 'nosniff', 'referrer-policy' => 'strict-origin-when-cross-origin', 'x-frame-options' => 'SAMEORIGIN', 'permissions-policy' => 'camera=()']],
-        'robots_txt' => ['status' => 200, 'x_robots' => '', 'body' => "User-agent: *\nDisallow: /wp/wp-admin/\nSitemap: https://example.test/sitemap_index.xml\n"],
+        'robots_txt' => ['status' => 200, 'x_robots' => '', 'body' => "User-agent: *\nDisallow: /*wordfence_lh=\nDisallow: /wp/wp-admin/\nSitemap: https://example.test/sitemap_index.xml\n"],
+        'home_markup' => ['search_action' => false, 'speculation_rules' => true],
+        'comments_feed' => ['status' => 410, 'x_robots' => '', 'body' => ''],
         'static' => ['status' => 200, 'x_robots' => '', 'body' => ''],
         'favicon' => ['status' => 200, 'x_robots' => '', 'type' => 'image/vnd.microsoft.icon', 'body' => ''],
         'apple_touch' => ['status' => 200, 'x_robots' => '', 'type' => 'image/png', 'body' => ''],
@@ -997,4 +999,32 @@ it('fails when a symlink under deploy/<env> points at an absolute path, and pass
     expect(pkdeStatuses($facts)['No absolute symlinks under deploy/<env> (20i blocks them)'])->toBe('PASS');
     $facts['absolute_symlinks'] = null;
     expect(pkdeStatuses($facts))->not->toHaveKey('No absolute symlinks under deploy/<env> (20i blocks them)');
+});
+
+it('judges the search hygiene of the home page and feeds: no SearchAction, speculation rules present, the Wordfence beacon rule in robots.txt, no 200 comments feed', function () {
+    $good = pkdeGoodFacts();
+    $good['seo_probe'] = pkdeSeoProbe();
+    $statuses = pkdeStatuses($good);
+
+    expect($statuses['No SearchAction (sitelinks search box) in the home page JSON-LD (platform module search-hygiene)'])->toBe('PASS')
+        ->and($statuses['Speculation rules are present on the home page (speculative loading)'])->toBe('PASS')
+        ->and($statuses['Production robots.txt disallows /*wordfence_lh= (Wordfence beacon; platform module search-hygiene)'])->toBe('PASS')
+        ->and($statuses['/comments/feed/ is not served (410 or a redirect, not 200; platform module search-hygiene)'])->toBe('PASS');
+
+    $bad = $good;
+    $bad['seo_probe'] = pkdeSeoProbe(['home_markup' => ['search_action' => true, 'speculation_rules' => false], 'robots_txt' => ['body' => "User-agent: *\nDisallow: /wp/wp-admin/\n"], 'comments_feed' => ['status' => 200]]);
+    $statuses = pkdeStatuses($bad);
+
+    expect($statuses['No SearchAction (sitelinks search box) in the home page JSON-LD (platform module search-hygiene)'])->toBe('FAIL')
+        ->and($statuses['Speculation rules are present on the home page (speculative loading)'])->toBe('FAIL')
+        ->and($statuses['Production robots.txt disallows /*wordfence_lh= (Wordfence beacon; platform module search-hygiene)'])->toBe('FAIL')
+        ->and($statuses['/comments/feed/ is not served (410 or a redirect, not 200; platform module search-hygiene)'])->toBe('FAIL');
+
+    // behind a gate: SKIP, not FAIL
+    $gated = $good;
+    $gated['seo_probe'] = pkdeSeoProbe(['home' => ['status' => 401], 'comments_feed' => ['status' => 401]]);
+    $statuses = pkdeStatuses($gated);
+
+    expect($statuses)->not->toHaveKey('No SearchAction (sitelinks search box) in the home page JSON-LD (platform module search-hygiene)')
+        ->and($statuses['/comments/feed/ is not served'])->toBe('SKIP');
 });
