@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+**Hotfix: Acorn's cached config can no longer outlive the release that wrote it.** `acorn optimize` writes its config cache with the absolute paths of the release it ran in; on a site that keeps Acorn's storage in `shared/` (`ACORN_STORAGE_PATH`) that file served every release, and once a deploy pruned the release that wrote it every request failed with "View [layouts.app] not found" (a 500), and a rollback did not help. **Adopt:** every site, with its next deploy (a hotfix on the December and January lines of `pkde-deploy` too).
+- `activate-release.sh` deletes the cached bootstrap files (config, packages, services, events, routes) in the shared Acorn storage with a plain `rm` on every activation, a rollback included, before the switch, and again before and after the Acorn step of the post exec. With shared storage it builds only the view cache (`acorn view:cache`): a config, events or routes cache holds the paths of one release and has no place in storage all releases share. A site with Acorn's storage inside each release keeps the full `acorn optimize`.
+- A WARN after the post step names any cached file that still points at another release. The drift check has a FAIL row "Acorn config cache points at the active release (or none)". Because no cache survives an activation, the prune cannot delete a release a cache points at.
+- The activate-release test replays the case: a cache written by release A, A pruned, a new release activated, a rollback to an older one.
+
 ## 2026.11.25
 
 Eight modules and two additions moved out of the theme kit (WP-105, TPL-276, phase 1). **Adopt:** with `pkde/sage-kit` 2026.11.25 (take both together): bb and tcs now (staging pilots), the others in February. **No change in behaviour:** every option, meta key, filter name, shortcode tag, REST route and hook priority is the kit's own, and each module defines a constant the kit checks, so the two never both run; `PKDE_PLATFORM_DISABLE=<module>` brings the kit's copy back.
