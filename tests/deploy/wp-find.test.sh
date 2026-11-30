@@ -45,5 +45,22 @@ rm -f "$T/home/bin/wp"
 rc=$(SYS="$T/sys/none" run)
 check "no WP-CLI anywhere: exit 127 and a message that lists where it looked" "[ $rc -eq 127 ] && grep -q 'WP-CLI not found' '$T/out' && grep -q '/usr/local/bin/wp' '$T/out'"
 
+# the pinned stable phar the release ships next to the script wins over the system install; a pre-release WP-CLI is warned about
+RT="$(cd "$T" && pwd -P)"   # wp.sh prints the resolved path of its folder
+mkdir -p "$T/rel/bin/deploy"; cp "$S" "$T/rel/bin/deploy/wp.sh"; echo "<?php // pinned phar" > "$T/rel/bin/deploy/wp-cli.phar"
+echo "<?php // system phar" > "$T/sys/wp"
+: > "$T/php.log"; env -i HOME="$T/home" PATH="$T/bin:/usr/bin:/bin" WP_CLI_SYSTEM_PATH="$T/sys/wp" "$BASH_BIN" "$T/rel/bin/deploy/wp.sh" plugin list > "$T/out" 2>&1; rc=$?
+check "the pinned phar next to wp.sh wins over the system install and says so" "[ $rc -eq 0 ] && grep -q 'WP-CLI: $RT/rel/bin/deploy/wp-cli.phar (the stable WP-CLI the deploy ships)' '$T/out' && grep -q 'wp-cli.phar plugin list' '$T/php.log'"
+cat > "$T/bin/php83" <<STUB
+#!/bin/sh
+echo "php83 \$*" >> "$T/php.log"
+case "\$*" in *--version*) echo "WP-CLI 3.0.0-alpha-f7bd113" ;; esac
+STUB
+: > "$T/php.log"; env -i HOME="$T/home" PATH="$T/bin:/usr/bin:/bin" WP_CLI_SYSTEM_PATH="$T/sys/wp" "$BASH_BIN" "$S" plugin list > "$T/out" 2>&1; rc=$?
+check "a pre-release WP-CLI gets a WARN naming its version, and the command still runs" "[ $rc -eq 0 ] && grep -q 'WARN: this WP-CLI is a pre-release (WP-CLI 3.0.0-alpha-f7bd113)' '$T/out' && grep -q 'plugin list' '$T/php.log'"
+sed -i.bak 's/3.0.0-alpha-f7bd113/2.12.0/' "$T/bin/php83"; rm -f "$T/bin/php83.bak"
+: > "$T/php.log"; env -i HOME="$T/home" PATH="$T/bin:/usr/bin:/bin" WP_CLI_SYSTEM_PATH="$T/sys/wp" "$BASH_BIN" "$S" plugin list > "$T/out" 2>&1; rc=$?
+check "a stable WP-CLI gets no WARN" "[ $rc -eq 0 ] && ! grep -q 'pre-release' '$T/out'"
+
 echo "RESULT: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

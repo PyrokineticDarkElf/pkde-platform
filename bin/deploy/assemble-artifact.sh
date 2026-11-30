@@ -83,4 +83,7 @@ cp composer.json composer.lock wp-cli.yml "$DEST/"
 mkdir -p "$DEST/bin/deploy"
 cp "$TOOLS_DIR/drift-check.php" "$TOOLS_DIR/w3tc-standard.php" "$TOOLS_DIR/w3tc-settings.php" "$TOOLS_DIR/alert-email.php" "$TOOLS_DIR/wordfence-standard.php" "$TOOLS_DIR/wfconfig-sql.php" "$TOOLS_DIR/waf-prepend.sh" "$DIAG_DIR/perf-probe.php" "$DIAG_DIR/perf-probe.sh" "$TOOLS_DIR/seo-sitemap-exclusions.php" "$TOOLS_DIR/rankmath-standard.php" "$TOOLS_DIR/rankmath-baseline.php" "$TOOLS_DIR/relevanssi-settings.php" "$TOOLS_DIR/cf7-form-key-standard.php" "$TOOLS_DIR/cf7-form-key.php" "$MIGRATE_DIR/faq-migrate.php" "$MIGRATE_DIR/faq-migrate-lib.php" "$MIGRATE_DIR/site-details-migrate.php" "$MIGRATE_DIR/site-details-migrate-lib.php" "$MIGRATE_DIR/legal-migrate.php" "$MIGRATE_DIR/legal-migrate-lib.php" "$MIGRATE_DIR/apply-pages.php" "$MIGRATE_DIR/apply-pages-lib.php" "$TOOLS_DIR/settings.php" "$TOOLS_DIR/wp.sh" "$DEST/bin/deploy/"
 
+# The pinned STABLE WP-CLI the server tools use (wp.sh and activate-release.sh prefer it over the host's `wp`): fetched here on the runner, checksum verified, never downloaded on the server.
+bash "$TOOLS_DIR/fetch-wp-cli.sh" "$DEST/bin/deploy/wp-cli.phar"
+
 echo "Assembled deploy artifact in $DEST"

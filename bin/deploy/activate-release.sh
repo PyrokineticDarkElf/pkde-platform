@@ -97,8 +97,11 @@ CURRENT_LINK="$BASE/current"
 rel_ln() { ln -snr "$1" "$2"; }
 # WP-CLI: WP_CLI from the environment wins; otherwise ~/bin/wp (older 20i packages), else the system
 # install at /usr/local/bin/wp (a newer package has no ~/bin).
+# The release ships its own pinned STABLE WP-CLI (bin/deploy/wp-cli.phar): it wins over the host's, because 20i's system `wp` was a 3.0.0-alpha build whose bundled PSR
+# logger broke every `wp acorn ...`. A release built without it (an older artifact) falls back to the host's WP-CLI, as before.
 if [ -z "${WP_CLI:-}" ]; then
-    if [ -f "$HOME/bin/wp" ]; then WP_CLI="$HOME/bin/wp"; else WP_CLI=/usr/local/bin/wp; fi
+    if [ -f "$RELEASE_DIR/bin/deploy/wp-cli.phar" ]; then WP_CLI="$RELEASE_DIR/bin/deploy/wp-cli.phar"
+    elif [ -f "$HOME/bin/wp" ]; then WP_CLI="$HOME/bin/wp"; else WP_CLI=/usr/local/bin/wp; fi
 fi
 echo "WP-CLI: $WP_CLI"
 # $HOME is an NFS mount with noexec on this host (confirmed via `mount`), so
@@ -963,6 +966,13 @@ run_acorn() { # <acorn args...>
     return 0
 }
 if [ -f "$WP_CLI" ]; then
+    # A pre-release WP-CLI is warned about (20i's system `wp` was 3.0.0-alpha): the version is in the log of every deploy.
+    WP_CLI_VERSION_LINE="$(wp_run --version 2>/dev/null | head -1)" || WP_CLI_VERSION_LINE=""
+    case "$WP_CLI_VERSION_LINE" in
+        "WP-CLI "[0-9]*.[0-9]*.[0-9]*-*) echo "WARN: the WP-CLI used here is a pre-release ($WP_CLI_VERSION_LINE, $WP_CLI): some commands can fail with it (acorn did on 20i). The deploy ships a stable one at bin/deploy/wp-cli.phar" >&2 ;;
+        "") ;;
+        *) echo "WP-CLI version: $WP_CLI_VERSION_LINE" ;;
+    esac
     stage "flushes"
     run_wp cache flush
     run_wp rewrite flush

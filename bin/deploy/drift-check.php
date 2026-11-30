@@ -505,6 +505,11 @@ function pkde_drift_evaluate(array $f): array
         $cmp('Acorn config cache points at the active release (or none)', $f['acorn_cache_stale'] === [], 'stale: ' . implode('; ', array_slice($f['acorn_cache_stale'], 0, 6)) . ': delete the files in the shared Acorn storage framework/cache folder (rm, not acorn optimize:clear); activating a release with this version of activate-release.sh does it');
     }
 
+    // The WP-CLI the deploy tools ran under (only when this runs under WP-CLI): a pre-release broke every `wp acorn ...` on 20i (3.0.0-alpha). The deploy ships a stable phar (bin/deploy/wp-cli.phar) and wp.sh prefers it.
+    if (is_string($f['wp_cli_version'] ?? null) && $f['wp_cli_version'] !== '') {
+        $cmp('WP-CLI used by deploy tools is stable (version ' . $f['wp_cli_version'] . ')', preg_match('/^\d+\.\d+\.\d+$/', $f['wp_cli_version']) === 1, 'a pre-release: run the tools through bin/deploy/wp.sh from a release that ships bin/deploy/wp-cli.phar (or set WP_CLI to a stable phar)');
+    }
+
     // The environment as .env declares it: a .env split between environments (a production WP_ENV with a staging
     // DISALLOW_INDEXING, or a staging file copied to production) looks clean row by row. Only when the facts carry WP_ENV.
     if (array_key_exists('wp_env', $f)) {
@@ -1360,6 +1365,7 @@ function pkde_drift_collect(): array
         'wp_env' => $const('WP_ENV'),
         'absolute_symlinks' => pkde_drift_deploy_base(ABSPATH) === null ? null : pkde_drift_absolute_symlinks((string) pkde_drift_deploy_base(ABSPATH)),
         'acorn_cache_stale' => pkde_drift_acorn_cache(ABSPATH),
+        'wp_cli_version' => defined('WP_CLI_VERSION') ? (string) WP_CLI_VERSION : null,
         'disallow_indexing' => defined('DISALLOW_INDEXING') && DISALLOW_INDEXING,
         'staging_mail_to' => $const('STAGING_MAIL_TO') !== '' || trim((string) getenv('STAGING_MAIL_TO')) !== '',
         'admin_email' => (string) get_option('admin_email'),

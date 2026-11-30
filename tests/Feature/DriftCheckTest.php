@@ -1030,6 +1030,16 @@ it('fails when Acorn\'s cached config in shared storage names a release other th
     expect(pkdeStatuses($facts))->not->toHaveKey('Acorn config cache points at the active release (or none)');
 });
 
+it('judges the WP-CLI the deploy tools ran under: stable passes, a pre-release fails, absent outside WP-CLI is no row', function () {
+    $facts = pkdeGoodFacts();
+    $facts['wp_cli_version'] = '2.12.0';
+    expect(pkdeStatuses($facts)['WP-CLI used by deploy tools is stable (version 2.12.0)'])->toBe('PASS');
+    $facts['wp_cli_version'] = '3.0.0-alpha-f7bd113';
+    expect(pkdeStatuses($facts)['WP-CLI used by deploy tools is stable (version 3.0.0-alpha-f7bd113)'])->toBe('FAIL');
+    $facts['wp_cli_version'] = null;
+    expect(array_filter(array_keys(pkdeStatuses($facts)), fn($k) => str_starts_with($k, 'WP-CLI used by deploy tools')))->toBe([]);
+});
+
 it('judges the search hygiene of the home page and feeds: no SearchAction, speculation rules present, the Wordfence beacon rule in robots.txt, no 200 comments feed', function () {
     $good = pkdeGoodFacts();
     $good['seo_probe'] = pkdeSeoProbe();

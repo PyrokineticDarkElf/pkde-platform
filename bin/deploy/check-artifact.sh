@@ -96,6 +96,7 @@ required=(
     bin/deploy/apply-pages.php
     bin/deploy/apply-pages-lib.php
     bin/deploy/wp.sh
+    bin/deploy/wp-cli.phar
     web/app/themes/sage/public/build/manifest.json
     web/app/themes/sage/vendor/autoload.php
     web/app/mu-plugins/bedrock-autoloader.php
@@ -122,6 +123,13 @@ for p in "${required[@]}"; do
         fail=1
     fi
 done
+
+# The shipped WP-CLI phar is the pinned stable one: its sha512 is the one in wp-cli.sha512 next to the tools (skipped when the pin file is not found, e.g. a test tree).
+PIN_FILE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/wp-cli.sha512"
+if [ -f "$DIST/bin/deploy/wp-cli.phar" ] && [ -f "$PIN_FILE" ]; then
+    if command -v sha512sum >/dev/null 2>&1; then got="$(sha512sum "$DIST/bin/deploy/wp-cli.phar" | cut -d' ' -f1)"; else got="$(shasum -a 512 "$DIST/bin/deploy/wp-cli.phar" | cut -d' ' -f1)"; fi
+    [ "$got" = "${PKDE_WP_CLI_SHA512:-$(tr -d '[:space:]' < "$PIN_FILE")}" ] || { echo "::error::bin/deploy/wp-cli.phar is not the pinned WP-CLI (sha512 $got)"; fail=1; }
+fi
 
 # No absolute symlink anywhere in the artifact: 20i blocks them (a package answers 403), and activate-release.sh makes its own links relative. A link the build
 # carried in (a path repository, a tool that writes one) would break the same way.

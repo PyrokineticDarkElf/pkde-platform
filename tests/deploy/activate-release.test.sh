@@ -36,6 +36,7 @@ case "\$*" in
   *language*) [ -f "$T/php83-hang-lang" ] && exec sleep 60 ;;
   *"option get WPLANG"*) printf '%s' "\${PKDE_TEST_WPLANG:-}" ;;
   *"plugin is-active w3-total-cache"*) [ -f "$T/w3tc-active" ] || exit 1 ;;
+  *--version*) [ -f "$T/wpcli-alpha" ] && echo "WP-CLI 3.0.0-alpha-f7bd113" || echo "WP-CLI 2.12.0" ;;
   *"cli has-command acorn"*) [ -f "$T/acorn-yes" ] || exit 1 ;;
   *"acorn optimize:clear"*) ;;
   *"acorn view:cache"*|*"acorn optimize"*) if [ -f "$T/acorn-fail" ]; then case "\$*" in *--debug*) echo "PHP Fatal error:  Uncaught Error: Class boom not found in /x/y.php:3" ;; esac; exit 1; fi; if [ -f "$T/acorn-writes-config" ]; then mkdir -p "\$PKDE_TEST_ACORN/framework/cache"; printf "<?php return ['x' => '/releases/%s/y'];" "\$(cat "$T/acorn-writes-config")" > "\$PKDE_TEST_ACORN/framework/cache/config.php"; fi ;;
@@ -741,6 +742,24 @@ mkrelease L1; : > $T/php83.log
 bash $S $BASE L1 2 >$T/s23h.log 2>&1
 check "no shared Acorn storage: the full acorn optimize still runs, and view:cache alone does not" "grep -q 'acorn optimize\$' $T/php83.log && ! grep -q 'acorn view:cache' $T/php83.log"
 rm -f $T/acorn-yes; unset PKDE_TEST_ACORN
+BASE=$OLD_BASE
+
+echo "=== Scenario 24: the release's own pinned stable WP-CLI wins over the host's; a pre-release WP-CLI is a WARN ==="
+OLD_BASE=$BASE; BASE=$T/deploy/pinned; mkdir -p $BASE/shared; echo "WP_ENV=production" > $BASE/shared/.env
+mkrelease P1; : > $T/php83.log
+bash $S $BASE P1 2 >$T/s24a.log 2>&1
+check "a release without bin/deploy/wp-cli.phar uses the host's WP-CLI (an older artifact), as before" "grep -q \"WP-CLI: $HOME/bin/wp\" $T/s24a.log"
+mkrelease P2; mkdir -p $BASE/releases/P2/bin/deploy; echo "<?php // pinned" > $BASE/releases/P2/bin/deploy/wp-cli.phar; : > $T/php83.log
+bash $S $BASE P2 2 >$T/s24b.log 2>&1
+check "a release that ships bin/deploy/wp-cli.phar runs WP-CLI from it" "grep -q \"WP-CLI: $BASE/releases/P2/bin/deploy/wp-cli.phar\" $T/s24b.log && grep -q 'releases/P2/bin/deploy/wp-cli.phar cache flush' $T/php83.log && ! grep -q \"$HOME/bin/wp cache flush\" $T/php83.log"
+check "a stable WP-CLI shows its version in the log, no WARN" "grep -q 'WP-CLI version: WP-CLI 2.12.0' $T/s24b.log && ! grep -q 'pre-release' $T/s24b.log"
+mkrelease P3; touch $T/wpcli-alpha
+bash $S $BASE P3 2 >$T/s24c.log 2>&1; rc=$?
+check "a pre-release WP-CLI is a WARN with its version and path, and the deploy goes on" "[ $rc -eq 0 ] && grep -q 'WARN: the WP-CLI used here is a pre-release (WP-CLI 3.0.0-alpha-f7bd113' $T/s24c.log && grep -q \"Exec 'all' finished\" $T/s24c.log"
+rm -f $T/wpcli-alpha
+mkrelease P4; mkdir -p $BASE/releases/P4/bin/deploy; echo "<?php // pinned" > $BASE/releases/P4/bin/deploy/wp-cli.phar; : > $T/php83.log
+WP_CLI=$T/alt.phar bash $S $BASE P4 2 >$T/s24d.log 2>&1
+check "WP_CLI from the environment still wins over the shipped phar" "grep -q \"WP-CLI: $T/alt.phar\" $T/s24d.log"
 BASE=$OLD_BASE
 
 echo; echo "RESULT: $pass passed, $fail failed"; exit $fail

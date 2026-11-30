@@ -38,7 +38,12 @@ echo '# readme' > "$site/web/app/themes/sage/app/README.md"
 mkdir -p "$site/content/pages"
 echo '<!-- wp:paragraph --><p>x</p><!-- /wp:paragraph -->' > "$site/content/pages/home.html"
 
+# the pinned WP-CLI is fetched on the runner: here a fake phar and its hash stand in (no network)
+echo "fake wp-cli phar" > "$T/fake.phar"
+export PKDE_WP_CLI_SOURCE="$T/fake.phar"
+if command -v sha512sum >/dev/null 2>&1; then export PKDE_WP_CLI_SHA512="$(sha512sum "$T/fake.phar" | cut -d' ' -f1)"; else export PKDE_WP_CLI_SHA512="$(shasum -a 512 "$T/fake.phar" | cut -d' ' -f1)"; fi
 (cd "$site" && bash "$REPO_ROOT/bin/deploy/assemble-artifact.sh" dist >/dev/null 2>&1)
+check "the pinned WP-CLI phar ships at bin/deploy/wp-cli.phar" "$(cmp -s "$T/fake.phar" "$site/dist/bin/deploy/wp-cli.phar" && echo yes || echo no)" yes
 check "content/pages/home.html is in the artifact" "$([ -f "$site/dist/content/pages/home.html" ] && echo yes || echo no)" yes
 check "site-details-migrate.php ships with its library" "$(ls "$site/dist/bin/deploy/site-details-migrate.php" "$site/dist/bin/deploy/site-details-migrate-lib.php" 2>/dev/null | wc -l | tr -d ' ')" 2
 check "legal-migrate.php ships with its library" "$(ls "$site/dist/bin/deploy/legal-migrate.php" "$site/dist/bin/deploy/legal-migrate-lib.php" 2>/dev/null | wc -l | tr -d ' ')" 2
@@ -63,6 +68,21 @@ rm "$site/dist/web/app/plugins/wordfence/lib/.htaccess"
 out=$(cd "$site" && bash "$REPO_ROOT/bin/deploy/check-artifact.sh" dist 2>&1); status=$?
 check "check-artifact fails when a plugin .htaccess was dropped" "$status" 1
 case "$out" in *"web/app/plugins/wordfence/lib/.htaccess"*) pass=$((pass + 1)) ;; *) fail=$((fail + 1)); echo "FAIL: the dropped file is not named: $out" ;; esac
+
+# the shipped phar must be the pinned one
+echo "tampered" > "$site/dist/bin/deploy/wp-cli.phar"
+out=$(cd "$site" && bash "$REPO_ROOT/bin/deploy/check-artifact.sh" dist 2>&1); status=$?
+check "check-artifact fails when bin/deploy/wp-cli.phar is not the pinned WP-CLI" "$status" 1
+case "$out" in *"not the pinned WP-CLI"*) pass=$((pass + 1)) ;; *) fail=$((fail + 1)); echo "FAIL: the tampered phar is not named: $out" ;; esac
+rm "$site/dist/bin/deploy/wp-cli.phar"
+out=$(cd "$site" && bash "$REPO_ROOT/bin/deploy/check-artifact.sh" dist 2>&1); status=$?
+check "check-artifact fails when the phar is missing" "$status" 1
+
+# fetch-wp-cli.sh: a file that does not match the pin stops the build; a pre-release version in the pin file is refused
+out=$(PKDE_WP_CLI_SHA512=deadbeef bash "$REPO_ROOT/bin/deploy/fetch-wp-cli.sh" "$T/o/wp-cli.phar" 2>&1); status=$?
+check "fetch-wp-cli fails on a phar that does not match the pinned sha512" "$status" 1
+check "and writes nothing" "$([ -e "$T/o/wp-cli.phar" ] && echo yes || echo no)" no
+check "the version pin is a stable version and the hash pin is 128 hex characters" "$(grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$' "$REPO_ROOT/bin/deploy/wp-cli.version" && grep -qE '^[0-9a-f]{128}$' "$REPO_ROOT/bin/deploy/wp-cli.sha512" && echo yes || echo no)" yes
 
 echo "assemble-artifact: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
