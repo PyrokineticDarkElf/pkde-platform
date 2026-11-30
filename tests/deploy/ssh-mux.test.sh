@@ -124,7 +124,7 @@ rm -f "$T/server/deploy/fail-post"
 # the connection is cut during the post exec the first time: the step drops the master, opens a fresh connection and succeeds on the second try
 echo 1 > "$T/server/deploy/drop-post"; : > "$T/server/deploy/activated.log"; : > "$T/summary3.md"
 ( cd "$T/work" && POST_RETRY_WAIT=0 GITHUB_STEP_SUMMARY="$T/summary3.md" bash "$T/step.sh" > "$T/step3.log" 2>&1 ); rc3=$?
-check "connection lost once: the step warns, retries once on a fresh connection and exits 0" "[ $rc3 -eq 0 ] && grep -q 'connection to the server was lost during the post-steps exec' '$T/step3.log' && grep -q 'Post-steps exec took' '$T/step3.log' && ! grep -q 'did NOT run to the end' '$T/step3.log'"
+check "connection lost once: the step warns, retries once on a fresh connection and exits 0" "{ [ $rc3 -eq 0 ] || { echo \"--- step3 rc=$rc3\"; tail -25 '$T/step3.log'; tail -15 '$T/server/sshd.log'; false; }; } >&2 && [ $rc3 -eq 0 ] && grep -q 'connection to the server was lost during the post-steps exec' '$T/step3.log' && grep -q 'Post-steps exec took' '$T/step3.log' && ! grep -q 'did NOT run to the end' '$T/step3.log'"
 check "and the run summary has no 'NOT run' note" "! grep -q 'NOT run' '$T/summary3.md'"
 
 # the connection is cut twice: one retry only, then the clear report, still exit 0
