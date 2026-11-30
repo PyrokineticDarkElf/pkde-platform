@@ -73,7 +73,14 @@ cp "$REPO_ROOT/bin/deploy/retry.sh" "$T/work/bin/deploy/retry.sh"
 cat > "$T/work/bin/deploy/activate-release.sh" <<'EOF'
 #!/usr/bin/env bash
 echo "activated $*" >> "$(dirname "$0")/activated.log"
-case "$*" in *" post") [ -f "$(dirname "$0")/fail-post" ] && exit 7 ;; esac
+case "$*" in *" post")
+  [ -f "$(dirname "$0")/fail-post" ] && exit 7
+  # drop-post-N: the connection is cut (the sshd session process is killed, as 20i's gateway closes it) the first N times the post exec is called
+  if [ -f "$(dirname "$0")/drop-post" ]; then
+    n="$(cat "$(dirname "$0")/drop-post")"
+    if [ "$n" -gt 0 ]; then echo $((n - 1)) > "$(dirname "$0")/drop-post"; kill -9 "$PPID"; sleep 5; fi
+  fi ;;
+esac
 exit 0
 EOF
 echo payload > "$T/work/dist/index.php"
@@ -97,8 +104,25 @@ check "the step multiplexes: ControlMaster=auto, ControlPath ~/.ssh/cm-%C, Contr
 
 # a failing post exec warns and does not fail the deploy (the release is live after the first exec); a failing activate DOES fail it
 touch "$T/server/deploy/fail-post"
-( cd "$T/work" && bash "$T/step.sh" > "$T/step2.log" 2>&1 ); rc2=$?
+( cd "$T/work" && GITHUB_STEP_SUMMARY="$T/summary2.md" bash "$T/step.sh" > "$T/step2.log" 2>&1 ); rc2=$?
 check "a failing post exec only warns: the step still exits 0 and names the command to re-run" "[ $rc2 -eq 0 ] && grep -q '::warning::The post-steps exec failed' '$T/step2.log' && grep -q 'activate-release.sh .* post' '$T/step2.log'"
+
+# a failing post exec is reported in the run summary, naming what did not run and the command to re-run
+check "the run summary says the post steps did NOT run to the end and names the command" "grep -q 'Post steps NOT run to the end' '$T/summary2.md' && grep -q 'activate-release.sh .* post' '$T/summary2.md'"
+check "a script failure (exit 7) is NOT retried: the post exec was called once more only per run" "[ \"\$(grep -c 'post$' '$T/server/deploy/activated.log')\" -ge 1 ] && ! grep -q 'lost during the post-steps exec' '$T/step2.log'"
+rm -f "$T/server/deploy/fail-post"
+
+# the connection is cut during the post exec the first time: the step drops the master, opens a fresh connection and succeeds on the second try
+echo 1 > "$T/server/deploy/drop-post"; : > "$T/server/deploy/activated.log"; : > "$T/summary3.md"
+( cd "$T/work" && POST_RETRY_WAIT=0 GITHUB_STEP_SUMMARY="$T/summary3.md" bash "$T/step.sh" > "$T/step3.log" 2>&1 ); rc3=$?
+check "connection lost once: the step warns, retries once on a fresh connection and exits 0" "[ $rc3 -eq 0 ] && grep -q 'connection to the server was lost during the post-steps exec' '$T/step3.log' && grep -q 'Post-steps exec took' '$T/step3.log' && ! grep -q 'did NOT run to the end' '$T/step3.log'"
+check "and the run summary has no 'NOT run' note" "! grep -q 'NOT run' '$T/summary3.md'"
+
+# the connection is cut twice: one retry only, then the clear report, still exit 0
+echo 2 > "$T/server/deploy/drop-post"; : > "$T/summary4.md"
+( cd "$T/work" && POST_RETRY_WAIT=0 GITHUB_STEP_SUMMARY="$T/summary4.md" bash "$T/step.sh" > "$T/step4.log" 2>&1 ); rc4=$?
+check "connection lost twice: exactly one retry, then 'did NOT run to the end' (exit 255) and the step still exits 0" "[ $rc4 -eq 0 ] && [ \"\$(grep -c 'connection to the server was lost during the post-steps exec' '$T/step4.log')\" = 1 ] && grep -q 'did NOT run to the end' '$T/step4.log' && grep -q '(exit 255)' '$T/step4.log' && grep -q 'Post steps NOT run to the end' '$T/summary4.md'"
+rm -f "$T/server/deploy/drop-post"
 
 echo "RESULT: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

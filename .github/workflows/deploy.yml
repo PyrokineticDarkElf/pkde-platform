@@ -274,11 +274,32 @@ jobs:
           t_activate=$(date +%s)
           ssh "${SSH_OPTS[@]}" -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" "bash $DEPLOY_PATH/activate-release.sh $DEPLOY_PATH $release 5 activate"
           echo "Activation exec took $(( $(date +%s) - t_activate ))s"
-          # The release is live after the first exec, so a failure here warns instead of failing the deploy: the post steps can be
-          # re-run by hand (`activate-release.sh <base> <release> 5 post`).
+          # The release is live after the first exec, so a failure here warns instead of failing the deploy (decided: failing the run red would send people to redeploy or
+          # roll back a release that is fine; the warning and the run summary say plainly what did NOT run). The post steps can be re-run by hand
+          # (`activate-release.sh <base> <release> 5 post`) and are safe to run twice.
+          # 20i's gateway closes a session after a few commands ("SSH onward connection unavailable; session closed", seen on a site's first deploy with
+          # the new tag: the post exec never started). ssh exits 255 when the CONNECTION failed (any other code is the script's own exit): then the dead
+          # master is dropped and the post exec is tried once more on a fresh connection after a pause (POST_RETRY_WAIT seconds, default 30).
           t_post=$(date +%s)
-          if ssh "${SSH_OPTS[@]}" -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" "bash $DEPLOY_PATH/activate-release.sh $DEPLOY_PATH $release 5 post"; then
+          post_cmd="bash $DEPLOY_PATH/activate-release.sh $DEPLOY_PATH $release 5 post"
+          post_rc=0
+          ssh "${SSH_OPTS[@]}" -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" "$post_cmd" || post_rc=$?
+          if [ "$post_rc" -eq 255 ]; then
+            echo "::warning::The connection to the server was lost during the post-steps exec (ssh exit 255). Opening a fresh connection and trying once more in ${POST_RETRY_WAIT:-30}s."
+            ssh "${SSH_OPTS[@]}" -p "$SSH_PORT" -O exit "$SSH_USER@$SSH_HOST" 2>/dev/null || true
+            sleep "${POST_RETRY_WAIT:-30}"
+            post_rc=0
+            ssh "${SSH_OPTS[@]}" -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" "$post_cmd" || post_rc=$?
+          fi
+          if [ "$post_rc" -eq 0 ]; then
             echo "Post-steps exec took $(( $(date +%s) - t_post ))s"
           else
-            echo "::warning::The post-steps exec failed after $(( $(date +%s) - t_post ))s; release $release is live. Re-run: bash $DEPLOY_PATH/activate-release.sh $DEPLOY_PATH $release 5 post"
+            echo "::warning::The post-steps exec failed after $(( $(date +%s) - t_post ))s (exit $post_rc); release $release is live but its post steps did NOT run to the end. Re-run: $post_cmd"
+            {
+              echo "### Post steps NOT run to the end"
+              echo
+              echo "Release \`$release\` is live, but the post-steps exec failed (exit $post_rc$([ "$post_rc" -eq 255 ] && echo ", the connection to the server was lost twice")). Not done: the cache flushes, the cache warm-up, the language packs, the Acorn step and the clean-up of old releases. Re-run on the server (safe to run twice):"
+              echo
+              echo "    $post_cmd"
+            } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
           fi
