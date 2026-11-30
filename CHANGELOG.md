@@ -6,6 +6,7 @@
 - `activate-release.sh` deletes the cached bootstrap files (config, packages, services, events, routes) in the shared Acorn storage with a plain `rm` on every activation, a rollback included, before the switch, and again before and after the Acorn step of the post exec. With shared storage it builds only the view cache (`acorn view:cache`): a config, events or routes cache holds the paths of one release and has no place in storage all releases share. A site with Acorn's storage inside each release keeps the full `acorn optimize`.
 - A WARN after the post step names any cached file that still points at another release. The drift check has a FAIL row "Acorn config cache points at the active release (or none)". Because no cache survives an activation, the prune cannot delete a release a cache points at.
 - The activate-release test replays the case: a cache written by release A, A pruned, a new release activated, a rollback to an older one.
+- **A failing WP-CLI step now says why.** `wp acorn optimize` exited 1 on a server and printed nothing, so the log held no cause. A step that prints nothing is reported as that (a PHP fatal with display_errors off prints nothing); a failed Acorn step is run once more with `--debug` and its last lines are printed in the same log. A WP-CLI step that failed with no output at all used to stop the post exec (the detail line was read from an empty file under `set -e`); it now carries on.
 
 ## 2026.11.25
 
