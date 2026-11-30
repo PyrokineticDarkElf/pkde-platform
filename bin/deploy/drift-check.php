@@ -1192,8 +1192,8 @@ function pkde_drift_seo_probe(): array
     $out['apple_touch'] = pkde_drift_http(home_url('/apple-touch-icon.png'));
     $out['flood'] = pkde_drift_http(add_query_arg(['filter_pkdeprobe' => 'a,b', 'query_type_pkdeprobe' => 'or'], home_url('/')));
     // what the home page's markup says, read before its body is dropped: the sitelinks search box schema (retired by Google, it made a literal ?s={search_term_string} crawlable)
-    // and the speculative-loading script (speculation-rules plugin or core)
-    $out['home_markup'] = ['search_action' => str_contains($out['home']['body'], '"SearchAction"'), 'speculation_rules' => str_contains($out['home']['body'], 'type="speculationrules"')];
+    // and the speculative-loading script (speculation-rules plugin or core); W3 Total Cache's HTML minify writes it as type=speculationrules, without the quotes
+    $out['home_markup'] = ['search_action' => str_contains($out['home']['body'], '"SearchAction"'), 'speculation_rules' => preg_match('/type=["\']?speculationrules/i', $out['home']['body']) === 1];
     $out['comments_feed'] = pkde_drift_http(home_url('/comments/feed/'));
     $out['comments_feed']['body'] = '';
     $out['favicon']['body'] = $out['apple_touch']['body'] = $out['flood']['body'] = '';
