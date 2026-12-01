@@ -65,3 +65,31 @@ function pkde_wfconfig_set(string $table, string $name, string $value, string $a
         $autoload,
     ));
 }
+
+/** Is this the production environment (WP_ENV, which config/application.php defines and defaults to production)? */
+function pkde_wordfence_is_production(): bool
+{
+    return (defined('WP_ENV') ? (string) WP_ENV : (string) getenv('WP_ENV')) === 'production';
+}
+
+/** Deletes every setting whose name starts with $prefix (Wordfence's own Central disconnect does the same with `wordfenceCentral%`); returns how many rows went. */
+function pkde_wfconfig_delete_prefix(string $table, string $prefix): int
+{
+    global $wpdb;
+
+    return (int) $wpdb->query($wpdb->prepare("DELETE FROM `$table` WHERE name LIKE %s", $wpdb->esc_like($prefix) . '%'));
+}
+
+/** Is this site connected to Wordfence Central (a site ID and the connected flag in wfConfig)? Reads the table only, so it works with Wordfence inactive. */
+function pkde_wordfence_central_connected(): bool
+{
+    $table = pkde_wfconfig_table();
+
+    if ($table === '') {
+        return false;
+    }
+
+    $connected = pkde_wfconfig_get($table, 'wordfenceCentralConnected');
+
+    return $connected !== null && ! in_array($connected, ['', '0'], true) && trim((string) pkde_wfconfig_get($table, 'wordfenceCentralSiteID')) !== '';
+}

@@ -214,6 +214,7 @@ it('skips the opt-in checks on a development stack instead of failing them', fun
     $facts['hide_login'] = ['active' => false, 'slug' => ''];
     $facts['admin_email'] = 'admin@example.com';
     $facts['wordfence']['alertEmails'] = 'admin@example.com';
+    $facts['wordfence']['email_summary_enabled'] = '0'; // the activity summary is off outside production
     $facts['active_plugins'] = array_values(array_diff($facts['active_plugins'], ['wps-hide-login', 'simple-cloudflare-turnstile', 'post-smtp']));
     $statuses = pkdeStatuses($facts);
 
@@ -1046,6 +1047,41 @@ it('knows the Rank Math tables an enabled module needs, with the table prefix, a
     expect(pkdeStatuses($facts)['Rank Math tables present'])->toBe('PASS');
     $facts['rankmath_tables_missing'] = null;
     expect(pkdeStatuses($facts))->not->toHaveKey('Rank Math tables present');
+});
+
+it('holds the Wordfence activity summary to weekly on production and off elsewhere', function () {
+    $production = pkdeGoodFacts();
+    $production['wp_env'] = 'production';
+    $production['wordfence']['email_summary_enabled'] = '0';
+    expect(pkdeStatuses($production)['Wordfence email_summary_enabled'])->toBe('FAIL');
+    $production['wordfence']['email_summary_enabled'] = '1';
+    expect(pkdeStatuses($production)['Wordfence email_summary_enabled'])->toBe('PASS')->and(pkdeStatuses($production)['Wordfence email_summary_interval'])->toBe('PASS');
+
+    $staging = pkdeGoodFacts();
+    $staging['env'] = 'staging';
+    $staging['wp_env'] = 'staging';
+    expect(pkdeStatuses($staging)['Wordfence email_summary_enabled'])->toBe('FAIL'); // still on: the summary is off outside production
+    $staging['wordfence']['email_summary_enabled'] = '0';
+    $statuses = pkdeStatuses($staging);
+    expect($statuses['Wordfence email_summary_enabled'])->toBe('PASS')->and($statuses)->not->toHaveKey('Wordfence email_summary_interval');
+});
+
+it('checks that Wordfence Central is connected only on production', function () {
+    $name = 'Wordfence Central connected only on production';
+    $facts = pkdeGoodFacts();
+    $facts['wp_env'] = 'production';
+    expect(pkdeStatuses($facts))->not->toHaveKey($name); // no fact, no row
+    $facts['wordfence_central'] = true;
+    expect(pkdeStatuses($facts)[$name])->toBe('PASS');
+    $facts['wordfence_central'] = false;
+    expect(pkdeStatuses($facts)[$name])->toBe('WARN');
+
+    $facts['wp_env'] = 'staging';
+    $facts['env'] = 'staging';
+    $facts['wordfence_central'] = true;
+    expect(pkdeStatuses($facts)[$name])->toBe('FAIL');
+    $facts['wordfence_central'] = false;
+    expect(pkdeStatuses($facts)[$name])->toBe('PASS');
 });
 
 it('judges the WP-CLI the deploy tools ran under: stable passes, a pre-release fails, absent outside WP-CLI is no row', function () {

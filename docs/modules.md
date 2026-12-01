@@ -139,7 +139,8 @@ A live import into a local or staging database brings live state. `local-mail-gu
 2. **Contact Form 7:** point each form's recipient at a test address, and remove the reCAPTCHA / Turnstile site and secret keys (they are bound to the live domain).
 3. **WooCommerce:** set every email recipient (New order, Cancelled, Failed, plus the admin address in WooCommerce > Settings > Emails) to a test address; put the payment gateway in test mode with test keys only (Stripe: delete the live keys).
 4. **Newsletter plugins:** switch off MailPoet, Sender and any other plugin that sends on its own schedule.
-5. Never print a key to check it: test with booleans (`is set`, `is empty`).
+5. **Wordfence Central:** delete every `wordfenceCentral%` row of the Wordfence settings table (`wp_wfconfig`), which is what Wordfence's own Disconnect does. The rows carry the site ID and secret key of the production connection, so a staging or local site that keeps them could report to Central as the live site. `wp --skip-plugins --skip-themes eval-file bin/deploy/wordfence-standard.php` does it on any WP_ENV other than production (every release runs it on a server); the drift check's row "Wordfence Central connected only on production" is a FAIL until it has. The same script turns the weekly activity summary mail off outside production and keeps it on and weekly on production (real alerts are not touched).
+6. Never print a key to check it: test with booleans (`is set`, `is empty`).
 
 ## `disable-xmlrpc.php` — XML-RPC off by default
 

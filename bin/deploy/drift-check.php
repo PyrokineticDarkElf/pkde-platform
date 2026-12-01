@@ -20,6 +20,7 @@
 
 require_once __DIR__ . '/w3tc-standard.php';
 require_once __DIR__ . '/alert-email.php';
+require_once __DIR__ . '/wfconfig-sql.php';
 require_once __DIR__ . '/rankmath-standard.php';
 require_once __DIR__ . '/cf7-form-key-standard.php';
 
@@ -56,10 +57,13 @@ function pkde_drift_subject_ok(string $subject, string $siteTitle = ''): bool
     return preg_match('/^New website enquiry - (?:' . implode('|', $titles) . ') - \[your-name\](?: - \[[A-Za-z0-9_-]+\])?$/', trim($subject)) === 1;
 }
 
-/** The Wordfence values bin/setup seeds; alertEmails is checked separately (must include admin_email). */
-function pkde_drift_wordfence_standard(): array
+/**
+ * The Wordfence values bin/setup seeds; alertEmails is checked separately (must include admin_email). The activity summary mail is weekly on production and off
+ * everywhere else (owner, 2026-12-01): $production false asks for email_summary_enabled 0 and has no interval.
+ */
+function pkde_drift_wordfence_standard(bool $production = true): array
 {
-    return [
+    $standard = [
         'alertOn_update' => '0', 'alertOn_severityLevel' => '75', 'alertOn_block' => '0', 'alertOn_loginLockout' => '0',
         'alertOn_lostPasswdForm' => '0', 'alertOn_breachLogin' => '1', 'alertOn_adminLogin' => '1',
         'alertOn_firstAdminLoginOnly' => '1', 'alertOn_wordfenceDeactivated' => '1', 'alertOn_wafDeactivated' => '1',
@@ -68,6 +72,13 @@ function pkde_drift_wordfence_standard(): array
         // Prevent discovery of usernames through ?author=N and the REST users list (Wordfence's default, now part of the standard and set by every release)
         'loginSec_disableAuthorScan' => '1',
     ];
+
+    if (! $production) {
+        $standard['email_summary_enabled'] = '0';
+        unset($standard['email_summary_interval']);
+    }
+
+    return $standard;
 }
 
 /** Plugins every site is expected to have active (slug = plugin directory). */
@@ -531,14 +542,16 @@ function pkde_drift_evaluate(array $f): array
     // and only while it really is inactive. An ACTIVE Wordfence on staging is held to the whole standard, loginSec_disableAuthorScan included.
     $wfOffOnStaging = ($f['env'] ?? '') === 'staging' && ! in_array('wordfence', (array) ($f['active_plugins'] ?? []), true);
 
-    // Wordfence
+    // Wordfence. Production or not decides the activity summary (weekly on production, off elsewhere) and whether Central may be connected.
+    $wfEnvName = (string) (($f['wp_env'] ?? '') !== '' ? $f['wp_env'] : ($f['env'] ?? 'production'));
+    $wfProduction = $wfEnvName === 'production';
     $wf = $f['wordfence'] ?? null;
     if ($wfOffOnStaging) {
         $add('SKIP', 'Wordfence', 'not active on this staging site (some stagings run it, this one does not)');
     } elseif (! is_array($wf)) {
         $add('FAIL', 'Wordfence', 'wfConfig is not available (plugin inactive?)');
     } else {
-        foreach (pkde_drift_wordfence_standard() as $key => $want) {
+        foreach (pkde_drift_wordfence_standard($wfProduction) as $key => $want) {
             $got = isset($wf[$key]) ? (string) $wf[$key] : '(unset)';
             $cmp("Wordfence $key", $got === $want, "expected $want, got $got");
         }
@@ -558,6 +571,15 @@ function pkde_drift_evaluate(array $f): array
                 $admin !== '' && in_array($admin, $emails, true),
                 $emails === [''] ? 'alertEmails is empty: no alert reaches anyone' : 'admin_email is not in alertEmails',
             );
+        }
+    }
+
+    // Wordfence Central: connected on production only. A production database copied to staging or local brings the connection's site ID and secret key.
+    if (is_bool($f['wordfence_central'] ?? null)) {
+        if ($wfProduction) {
+            $add($f['wordfence_central'] ? 'PASS' : 'WARN', 'Wordfence Central connected only on production', $f['wordfence_central'] ? '' : 'production is not connected to Wordfence Central (connect it from the Wordfence dashboard, once)');
+        } else {
+            $cmp('Wordfence Central connected only on production', $f['wordfence_central'] === false, 'this non-production site is connected to Wordfence Central (a copied production database carries its keys): the next release disconnects it (bin/deploy/wordfence-standard.php), or run that file with wp eval-file');
         }
     }
 
@@ -1379,6 +1401,7 @@ function pkde_drift_collect(): array
         'blogname' => (string) get_option('blogname'),
         'blogdescription' => (string) get_option('blogdescription'),
         'wordfence' => $wf,
+        'wordfence_central' => pkde_wordfence_central_connected(),
         'w3tc' => $w3,
         'page_cache' => $pageCache,
         'rankmath' => [
