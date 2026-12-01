@@ -473,6 +473,8 @@ check "acorn present: the caches are cleared first, then built (optimize:clear b
 rm -f $T/acorn-yes; mkrelease A9; : > $T/php83.log
 bash $S $BASE A9 3 >$T/s14f.log 2>&1
 check "acorn absent: acorn optimize does not run" "grep -q 'cli has-command acorn' $T/php83.log && ! grep -q 'acorn optimize' $T/php83.log"
+check "acorn absent: the log says the Acorn steps were skipped and why (the has-command exit code), and where the storage is" "grep -q \"Acorn: 'wp cli has-command acorn' exited 1, so the Acorn steps\" $T/s14f.log && grep -q 'Acorn storage: inside each release' $T/s14f.log"
+check "acorn present: no 'skipped' line" "! grep -q 'Acorn steps (cache clear' $T/s14e.log && grep -q 'Acorn storage: inside each release' $T/s14e.log"
 # a slow delete must not hold the exec open: a stub rm that sleeps on .trash paths
 for r in B1 B2 B3 B4; do mkrelease $r; touch -d "2019-01-0${r#B} 00:00" $BASE/releases/$r 2>/dev/null || true; done
 cat > $T/bin/rm <<RMSTUB
@@ -713,6 +715,7 @@ plant C1; mk C2
 bash $S $BASE C2 2 >$T/s23b.log 2>&1; rc=$?
 check "forward: the cache of release C1 is gone after C2 is activated (config, packages, services, events, routes)" "[ $rc -eq 0 ] && [ -z \"\$(ls -A $CACHE)\" ]"
 check "forward: with shared storage only the view cache is built (no optimize, no config cache)" "grep -q 'acorn view:cache' $T/php83.log && ! grep -q 'acorn optimize\$' $T/php83.log && grep -q 'acorn optimize:clear' $T/php83.log"
+check "forward: the log says the Acorn storage is shared and names the folder" "grep -q \"Acorn storage: shared ($BASE/shared/acorn-storage)\" $T/s23b.log"
 check "forward: the removal is by plain rm and said in the log" "grep -q \"Removed Acorn's cached config.php\" $T/s23b.log"
 plant C2; mk C3
 bash $S $BASE C3 2 >$T/s23c.log 2>&1

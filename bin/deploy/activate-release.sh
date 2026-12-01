@@ -990,7 +990,16 @@ if [ -f "$WP_CLI" ]; then
     # with a cache written by another environment; clearing first builds them fresh every time.
     # With Acorn's storage in shared/ the config, events and routes caches are NOT built (see acorn_storage_dir above): they hold the paths of one release; only the view
     # cache is, which keeps no such paths. A site with the storage inside each release keeps the full `optimize` (the cache dies with the release).
-    if wp_run cli has-command acorn >/dev/null 2>&1; then
+    # The log says where Acorn's storage is and, when the Acorn steps are skipped, why: a silent skip looked like a clear that had not run.
+    acorn_dir="$(acorn_storage_dir)"
+    if [ -n "$acorn_dir" ]; then echo "Acorn storage: shared ($acorn_dir)"; else echo "Acorn storage: inside each release"; fi
+    acorn_rc=0
+    acorn_out="$(wp_run cli has-command acorn 2>&1)" || acorn_rc=$?
+    if [ "$acorn_rc" -ne 0 ]; then
+        acorn_why="$(printf '%s\n' "$acorn_out" | grep -v '^[[:space:]]*$' | head -1 | cut -c1-200 || true)"
+        echo "Acorn: 'wp cli has-command acorn' exited $acorn_rc, so the Acorn steps (cache clear, optimize or view:cache) were skipped${acorn_why:+: $acorn_why}"
+    fi
+    if [ "$acorn_rc" -eq 0 ]; then
         acorn_cache_remove
         run_acorn optimize:clear
         if [ -n "$(acorn_storage_dir)" ]; then
