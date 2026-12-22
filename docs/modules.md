@@ -101,13 +101,6 @@ their own assets). Hardening only: hiding the number does not replace updating. 
 (`tests/Feature/HideWpVersionTest.php`). Not covered: other plugins' own generator tags, e.g. `speculation-rules`
 prints `<meta name="generator" content="speculation-rules 1.7.0">`.
 
-## `cf7-test-copy.php` — temporary BCC to the admin for testing a live form
-
-While the option `pkde_cf7_test_until` (a unix timestamp) is in the future, Contact Form 7's `mail` and `mail_2` also
-go as a `Bcc` to `admin_email`; the option is deleted after it expires and a wp-admin notice shows while it is on.
-Commands (on for an hour, off) are in [`bin/docs/contact-form.md`](../../../bin/docs/contact-form.md#test-copy-on-a-live-site).
-The active/Bcc logic is pure and has a Pest test (`tests/Feature/Cf7TestCopyTest.php`).
-
 ## `wordfence-local-dns.php` — fast pages on a local stack
 
 Local only (`WP_ENVIRONMENT_TYPE=local`). Wordfence calls `dns_get_record()` on the home host on every request, and its host pattern keeps
