@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+**Deploy tooling round (the activation path, the checks and the finder).**
+- One WP-CLI finder, `bin/deploy/wp-find.sh` (`WP_CLI`, the shipped phar, `wp` on the PATH, the system install, `~/bin/wp`), used by `wp.sh`, `activate-release.sh` and the WAF script (which now runs through `wp.sh`).
+- The deploy step ends the run RED when the post exec exits 3 (BROKEN SITE or STALE RELEASE), with a summary block; any other post failure still warns.
+- A failed best-effort probe request no longer ends the activation after the symlink switch (`wait $bg || true`); a test makes the last parallel request fail.
+- The fresh render check says plainly that it was skipped behind the coming-soon gate (the gate answers 503 with an `X-Pkde-Coming-Soon` header); `env_value` is one helper for the `.env` reads.
+- The Upload Hardening rules match any letter case, and an older block is upgraded in place; the query flood guard has an Apache test.
+- CI runs every `tests/deploy/*.test.sh`; `check-artifact.sh` also forbids the theme's `package-lock.json`, `public/hot`, `bin`, `.editorconfig` and `.gitignore`.
+- Safe SVG: the sanitised bytes are written back through a checked write; an upload whose sanitised file cannot be saved is rejected.
+- The drift check prints PASS, SKIP, WARN or FAIL only; `docs/modules.md` no longer documents the removed `cf7-test-copy` module.
+
 **The deploy ships its own pinned, stable WP-CLI.** 20i's system `wp` was a 3.0.0-alpha build; under it `Psr\Log\LoggerInterface` resolved to an old untyped version bundled in the phar, so the theme's Monolog 3 fataled on every `wp acorn ...` command (view:cache, optimize, about) while the web was fine (found read-only on a site; the phar path is inferred, and today's nightly 3.0.0-alpha does not show it, so the cause is not reproduced here). **Adopt:** every site, with the deploy tag that has it.
 - `assemble-artifact.sh` fetches the official stable phar on the runner (`fetch-wp-cli.sh`: the version in `wp-cli.version`, the sha512 pinned in `wp-cli.sha512` and checked against the sha512 the release publishes) into the artifact at `bin/deploy/wp-cli.phar`; `check-artifact.sh` requires it and checks it against the pin. Nothing is downloaded on a server.
 - `activate-release.sh` and `wp.sh` use that phar before the host's `wp` (`$WP_CLI` still wins), print the WP-CLI version, and WARN when it is a pre-release. An older artifact without the phar falls back to the host's, as before.

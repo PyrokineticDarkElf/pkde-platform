@@ -13,16 +13,10 @@
 
 set -uo pipefail
 
-find_wp() { # prints "<path>|<how>"
-    if [ -n "${WP_CLI:-}" ]; then echo "$WP_CLI|WP_CLI from the environment"; return 0; fi
-    local found pinned
-    pinned="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/wp-cli.phar"
-    if [ -f "$pinned" ]; then echo "$pinned|the stable WP-CLI the deploy ships"; return 0; fi
-    if found="$(command -v wp 2>/dev/null)" && [ -n "$found" ] && [ -e "$found" ]; then echo "$found|command -v wp"; return 0; fi
-    if [ -e "${WP_CLI_SYSTEM_PATH:-/usr/local/bin/wp}" ]; then echo "${WP_CLI_SYSTEM_PATH:-/usr/local/bin/wp}|system install"; return 0; fi
-    if [ -e "$HOME/bin/wp" ]; then echo "$HOME/bin/wp|~/bin/wp"; return 0; fi
-    return 1
-}
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+# shellcheck source=bin/deploy/wp-find.sh
+. "$HERE/wp-find.sh"
+find_wp() { pkde_find_wp "$HERE"; }
 
 if ! hit="$(find_wp)"; then
     echo "WP-CLI not found: looked for \$WP_CLI, 'wp' on the PATH, /usr/local/bin/wp and ~/bin/wp. See the launch guide (install WP-CLI)." >&2

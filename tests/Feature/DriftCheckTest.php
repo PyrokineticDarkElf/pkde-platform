@@ -815,7 +815,7 @@ it('fails a declared shop filter source that does not resolve, and lists the gro
 
 });
 
-it('judges the block editor by role from the platform module: PASS when an Editor is limited, FAIL when not, INFO when the module is absent', function () {
+it('judges the block editor by role from the platform module: PASS when an Editor is limited, FAIL when not, no row when the module is absent', function () {
     $facts = pkdeGoodFacts();
 
     // module loaded and right

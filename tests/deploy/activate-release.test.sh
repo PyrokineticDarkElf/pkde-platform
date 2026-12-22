@@ -187,6 +187,7 @@ case "\$(cat "$T/curl-mode")" in
   okinfo) printf 'ok %s\\npool=111 pid=%s reset=true sapi=fpm-fcgi php=8.3.1 host=web1 revalidate_path=0 revalidate_freq=10 validate_timestamps=1 restrict_api=- realpath_ttl=120\\n' "\$(basename "\$(readlink -f "$BASE/current")")" "\$\$" ;;
   twopools) printf 'ok %s\\npool=%s pid=%s reset=true sapi=fpm-fcgi php=8.3.1 host=web1 revalidate_path=0 revalidate_freq=10 validate_timestamps=1 restrict_api=- realpath_ttl=120\\n' "\$(basename "\$(readlink -f "$BASE/current")")" "\$((111 + (\$\$ % 2) * 111))" "\$\$" ;;
   resetfalse) printf 'ok %s\\npool=111 pid=%s reset=false sapi=fpm-fcgi php=8.3.1 host=web1 revalidate_path=0 revalidate_freq=10 validate_timestamps=1 restrict_api=/x realpath_ttl=120\\n' "\$(basename "\$(readlink -f "$BASE/current")")" "\$\$" ;;
+  lastfail) case "\$url" in *'&n=6') echo "curl: (22) The requested URL returned error: 503" >&2; exit 22;; esac; printf 'ok %s\\npool=111 pid=%s reset=true sapi=fpm-fcgi php=8.3.1 host=web1 revalidate_path=0 revalidate_freq=10 validate_timestamps=1 restrict_api=- realpath_ttl=120\\n' "\$(basename "\$(readlink -f "$BASE/current")")" "\$\$" ;;
   ok) echo "ok \$(basename "\$(readlink -f "$BASE/current")")" ;;
   wrongrel) echo "ok 19990101000000" ;;
   fail) echo "curl: (22) The requested URL returned error: 403" >&2; exit 22 ;;
@@ -265,6 +266,11 @@ check "two pools answering: counted and warned" "grep -q 'WARN: 2 different PHP 
 : > $T/curl.log; echo resetfalse > $T/curl-mode; mkrelease R32
 bash $S $BASE R32 5 >$T/s9h3.log 2>&1
 check "opcache_reset() returning false: warned that the reset did NOT happen" "grep -q 'opcache_reset() returned false in the web pool' $T/s9h3.log"
+
+# the last of the parallel probe requests fails: the extra hits are best-effort, so the activation goes on (a plain `wait` returns that request's status, and set -e ended the run after the switch)
+: > $T/curl.log; echo lastfail > $T/curl-mode; mkrelease R3F
+OPCACHE_EXTRA_HITS=6 OPCACHE_MAX_HITS=6 bash $S $BASE R3F 5 >$T/s9h4.log 2>&1; rc=$?
+check "the last parallel probe request failing does not end the activation: exit 0 and the fresh render check still runs" "[ $rc -eq 0 ] && grep -q 'Fresh render check' $T/s9h4.log"
 
 # the fresh render check
 echo ok > $T/curl-mode
@@ -575,10 +581,12 @@ cat > "$T/bin/curl" <<STUB
 url="\${@: -1}"
 echo "\$url" >> "$T/curl.log"
 case "\$url" in *pkde-fresh-render*)
-  out=""; cfg=""; a=("\$@")
-  for ((i=0;i<\${#a[@]};i++)); do case "\${a[i]}" in -o) out="\${a[i+1]}";; --config) cfg=1;; esac; done
+  out=""; cfg=""; hdr=""; a=("\$@")
+  for ((i=0;i<\${#a[@]};i++)); do case "\${a[i]}" in -o) out="\${a[i+1]}";; -D) hdr="\${a[i+1]}";; --config) cfg=1;; esac; done
   if [ -n "\$cfg" ]; then echo "GATE-CONFIG-ON-STDIN \$(grep -c '^user = ' /dev/stdin)" >> "$T/gate.log"; fi
   echo "FR-ARGS \${*:1:\$#-1}" >> "$T/gate.log"
+  # -D <file>: the response headers come from $T/page-headers (none when it is absent)
+  if [ -n "\$hdr" ]; then cat "$T/page-headers" > "\$hdr" 2>/dev/null || : > "\$hdr"; fi
   st="\$(cat "$T/page-status" 2>/dev/null)"; st="\${st:-200}"
   [ "\$st" = 200 ] && body="<html>no stylesheet</html>" || body=""
   if [ -n "\$out" ]; then printf '%s' "\$body" > "\$out"; printf '%s' "\$st"; else printf '%s' "\$body"; fi
@@ -763,6 +771,61 @@ rm -f $T/wpcli-alpha
 mkrelease P4; mkdir -p $BASE/releases/P4/bin/deploy; echo "<?php // pinned" > $BASE/releases/P4/bin/deploy/wp-cli.phar; : > $T/php83.log
 WP_CLI=$T/alt.phar bash $S $BASE P4 2 >$T/s24d.log 2>&1
 check "WP_CLI from the environment still wins over the shipped phar" "grep -q \"WP-CLI: $T/alt.phar\" $T/s24d.log"
+BASE=$OLD_BASE
+
+echo "=== Scenario 25: activate-release uses the shared WP-CLI finder (bin/deploy/wp-find.sh) the release ships ==="
+OLD_BASE=$BASE; BASE=$T/deploy/finder; mkdir -p $BASE/shared; echo "WP_ENV=production" > $BASE/shared/.env
+mkrelease F1; mkdir -p $BASE/releases/F1/bin/deploy; cp $REPO_ROOT/bin/deploy/wp-find.sh $BASE/releases/F1/bin/deploy/
+WP_CLI_SYSTEM_PATH=$T/no-such-wp bash $S $BASE F1 2 >$T/s25a.log 2>&1
+check "a release with the finder and no shipped phar falls through the finder's order to ~/bin/wp" "grep -q \"WP-CLI: $HOME/bin/wp\" $T/s25a.log"
+mkrelease F2; mkdir -p $BASE/releases/F2/bin/deploy; cp $REPO_ROOT/bin/deploy/wp-find.sh $BASE/releases/F2/bin/deploy/; echo "<?php // pinned" > $BASE/releases/F2/bin/deploy/wp-cli.phar
+WP_CLI_SYSTEM_PATH=$T/no-such-wp bash $S $BASE F2 2 >$T/s25b.log 2>&1
+check "the shipped phar wins over ~/bin/wp" "grep -q \"WP-CLI: $BASE/releases/F2/bin/deploy/wp-cli.phar\" $T/s25b.log"
+printf '#!/bin/sh\nexit 0\n' > $T/bin/wp; chmod +x $T/bin/wp
+mkrelease F3; mkdir -p $BASE/releases/F3/bin/deploy; cp $REPO_ROOT/bin/deploy/wp-find.sh $BASE/releases/F3/bin/deploy/
+WP_CLI_SYSTEM_PATH=$T/no-such-wp bash $S $BASE F3 2 >$T/s25c.log 2>&1
+check "wp on the PATH comes before ~/bin/wp (the order wp.sh uses)" "grep -q \"WP-CLI: $T/bin/wp\" $T/s25c.log"
+rm -f $T/bin/wp
+mkrelease F4
+WP_CLI_SYSTEM_PATH=$T/no-such-wp bash $S $BASE F4 2 >$T/s25d.log 2>&1
+check "a release without the finder keeps the old lookup (~/bin/wp)" "grep -q \"WP-CLI: $HOME/bin/wp\" $T/s25d.log"
+BASE=$OLD_BASE
+
+echo "=== Scenario 26: the Upload Hardening rules match case-insensitively (x.PHP in uploads is denied) ==="
+OLD_BASE=$BASE; BASE=$T/deploy/nocase; mkdir -p $BASE/shared; echo "WP_ENV=production" > $BASE/shared/.env
+mkrelease U1
+bash $S $BASE U1 2 >$T/s26a.log 2>&1
+check "a new site's Upload Hardening block has [F,L,NC] on both PHP rules" "[ \$(grep -c '^RewriteRule \^app/\(uploads\|themes\)/.*\[F,L,NC\]\$' $BASE/shared/.htaccess) -eq 2 ]"
+# a site whose block predates the fix: the rules lose their NC, the rest of the file stays
+sed -i 's/\[F,L,NC\]/[F,L]/' $BASE/shared/.htaccess
+check "setup: the old block has no NC" "! grep -q 'F,L,NC' $BASE/shared/.htaccess"
+mkrelease U2
+bash $S $BASE U2 2 >$T/s26b.log 2>&1
+check "an old block is upgraded in place: both rules get NC, the announcement is in the log" "[ \$(grep -c 'F,L,NC' $BASE/shared/.htaccess) -eq 2 ] && grep -q 'Made the Upload Hardening rules case-insensitive' $T/s26b.log"
+check "the upgrade touches only those two rules (other [F,L] rules keep their flags) and the block stays single" "[ \$(grep -c 'BEGIN Upload Hardening' $BASE/shared/.htaccess) -eq 1 ] && grep -q '^RewriteRule \^app/mu-plugins/ - \[F,L\]\$' $BASE/shared/.htaccess"
+mkrelease U3
+bash $S $BASE U3 2 >$T/s26c.log 2>&1
+check "the next release changes nothing and says nothing about it" "! grep -q 'case-insensitive' $T/s26c.log && [ \$(grep -c 'F,L,NC' $BASE/shared/.htaccess) -eq 2 ]"
+BASE=$OLD_BASE
+
+echo "=== Scenario 27: a 503 from the coming-soon gate is the gate working, not BROKEN SITE; any other 503 still is ==="
+OLD_BASE=$BASE
+gate503() { # <case name> <headers to answer with>: a fresh base per case, so no setting leaks from one case into the next
+  BASE=$T/deploy/gate503-$1; mkdir -p $BASE/shared
+  printf 'WP_ENV=production\nWP_HOME=https://example.test/\n' > $BASE/shared/.env
+  printf '%b' "$2" > $T/page-headers; printf '503' > $T/page-status
+  mkrelease K1; mkmanifest K1 app-NEW.css
+  bash $S $BASE K1 5 >$T/s27-$1.log 2>&1; echo $?
+}
+rc=$(gate503 marker 'HTTP/1.1 503 Service Unavailable\r\nRetry-After: 86400\r\nX-Pkde-Coming-Soon: 1\r\n\r\n')
+check "503 from the coming-soon gate (marker header and Retry-After 86400): skipped, exit 0, no BROKEN SITE and no retry" "[ $rc -eq 0 ] && grep -q 'skipped: the site is behind the coming-soon gate' $T/s27-marker.log && ! grep -q 'BROKEN SITE' $T/s27-marker.log && ! grep -q 'looking again' $T/s27-marker.log"
+rc=$(gate503 retryonly 'HTTP/1.1 503 Service Unavailable\r\nRetry-After: 86400\r\n\r\n')
+check "a gate that sends only Retry-After: 86400 (an older platform) is recognised too" "[ $rc -eq 0 ] && grep -q 'skipped: the site is behind the coming-soon gate' $T/s27-retryonly.log"
+rc=$(gate503 maintenance 'HTTP/1.1 503 Service Unavailable\r\nRetry-After: 600\r\n\r\n')
+check "WordPress's own maintenance 503 (Retry-After: 600) is still BROKEN SITE and the run ends red (exit 3)" "[ $rc -eq 3 ] && grep -q 'BROKEN SITE: the home page of https://example.test answers HTTP 503' $T/s27-maintenance.log"
+rc=$(gate503 noheaders '')
+check "a 503 with no headers at all is BROKEN SITE (exit 3)" "[ $rc -eq 3 ] && grep -q 'BROKEN SITE' $T/s27-noheaders.log"
+rm -f $T/page-status $T/page-headers
 BASE=$OLD_BASE
 
 echo; echo "RESULT: $pass passed, $fail failed"; exit $fail

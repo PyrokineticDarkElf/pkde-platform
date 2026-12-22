@@ -170,8 +170,8 @@ add_action('plugins_loaded', function () use ($defaultRegion) {
         return $data;
     });
 
-    // The browser (kit phone.js) pushes the normalised phone and email into the data layer on wpcf7mailsent, for Google Ads Enhanced
-    // Conversions. The response only goes back to the visitor who typed them.
+    // The response carries the normalised phone and email as `pkde_user_data`; the script this module prints in the footer pushes them into the data layer on
+    // wpcf7mailsent, for Google Ads Enhanced Conversions. The response only goes back to the visitor who typed them.
     add_filter('wpcf7_feedback_response', function ($response, $result) {
         $submission = class_exists('WPCF7_Submission') ? \WPCF7_Submission::get_instance() : null;
 

@@ -38,27 +38,17 @@ jobs:
       - name: Test (Pest)
         run: composer test
 
-      # Sandbox-tests activate-release.sh (first deploy, migrating live state into shared/, rollback, prune, missing .env),
-      # the deploy step of the reusable workflow against a throwaway sshd, the probe, the finder and the layout guard.
+      # Every tests/deploy/*.test.sh runs (a new test file is picked up without editing this list; two tests that sat in tests/deploy for weeks were not in the old hand-written one):
+      # activate-release.sh in a sandbox (first deploy, migrating live state into shared/, rollback, prune, missing env file), the probe, the finders, the env tools, the WAF shim,
+      # the uploads rules against a real Apache. The ssh test goes last: it runs the deploy step against a throwaway sshd.
       - name: Test the deploy tools
         run: |
-          bash tests/deploy/activate-release.test.sh
-          bash tests/deploy/gate-curl.test.sh
-          bash tests/deploy/hit-workers.test.sh
-          bash tests/deploy/retry.test.sh
-          bash tests/deploy/assemble-artifact.test.sh
-          bash tests/deploy/workflow-hardening.test.sh
-          bash tests/deploy/edges.test.sh
-          bash tests/deploy/push-gh-secrets.test.sh
-          bash tests/deploy/composer-audit.test.sh
-          bash tests/deploy/check-site-paths.test.sh
-          bash tests/deploy/perf-probe.test.sh
-          bash tests/deploy/wp-find.test.sh
-          bash tests/deploy/fingerprint.test.sh
-          bash tests/deploy/fingerprint-normalise.test.sh
-          bash tests/deploy/seo-compare.test.sh
-          bash tests/deploy/seo-text-compare.test.sh
-          bash tests/deploy/seo-crawl.test.sh
+          for t in tests/deploy/*.test.sh; do
+            [ "$t" = tests/deploy/ssh-mux.test.sh ] && continue
+            echo "::group::$t"
+            bash "$t"
+            echo "::endgroup::"
+          done
           python3 -m unittest discover -s tests/native
           # Runs the real deploy step against a throwaway local sshd; needs sshd's privilege-separation directory.
           sudo mkdir -p /run/sshd

@@ -9,7 +9,11 @@
 # Never runs composer/npm — the release was already fully built in CI; this
 # script only ever does symlink/copy/flush/prune work.
 #
-# Usage: activate-release.sh <base_path> <release_timestamp> [keep_count]
+# Usage: activate-release.sh <base_path> <release_timestamp> [keep_count] [all|activate|post]
+#
+# The deploy workflow runs it as TWO separate remote execs on one SSH connection (20i's gateway closes a long one): `activate` (the links, the switch, the web opcache
+# reset and fresh render check, .htaccess, the fast prune) and then `post` (the flushes, the Acorn step, the cache warm-up, the language packs, the background clean-up
+# of pruned releases). The default `all` does both in one run, which is also what a manual rollback uses. `post` exits 3 when the fresh render check failed (BROKEN SITE or STALE RELEASE).
 #
 # Rollback, in ONE command: the release name `previous` means the complete release just before the one <BASE>/current points at:
 #
@@ -90,6 +94,8 @@ stage() { echo "[+${SECONDS}s] $*"; }
 
 RELEASE_DIR="$BASE/releases/$RELEASE"
 SHARED_DIR="$BASE/shared"
+# One value from the shared environment file: the LAST `NAME=` line (what a later line means), without the quotes and carriage returns around it. Nothing is evaluated or printed except the value.
+env_value() { sed -n "s/^$1=//p" "$SHARED_DIR/.env" 2>/dev/null | tr -d "\"'\r" | tail -1; }
 CURRENT_LINK="$BASE/current"
 # Every symlink this script makes is RELATIVE (ln -r: the target is written relative to the link's own folder). 20i blocks absolute symlinks (they answer 403), and a
 # relative link survives the account being moved. `ln -r` needs GNU coreutils 8.16 or later, which 20i has; every link is re-made on every activation, a rollback included,
@@ -99,8 +105,14 @@ rel_ln() { ln -snr "$1" "$2"; }
 # install at /usr/local/bin/wp (a newer package has no ~/bin).
 # The release ships its own pinned STABLE WP-CLI (bin/deploy/wp-cli.phar): it wins over the host's, because 20i's system `wp` was a 3.0.0-alpha build whose bundled PSR
 # logger broke every `wp acorn ...`. A release built without it (an older artifact) falls back to the host's WP-CLI, as before.
+# The release ships the one finder (bin/deploy/wp-find.sh, the same order wp.sh uses); a release built without it (an older artifact) keeps the old two-place lookup.
 if [ -z "${WP_CLI:-}" ]; then
-    if [ -f "$RELEASE_DIR/bin/deploy/wp-cli.phar" ]; then WP_CLI="$RELEASE_DIR/bin/deploy/wp-cli.phar"
+    if [ -f "$RELEASE_DIR/bin/deploy/wp-find.sh" ]; then
+        # shellcheck source=bin/deploy/wp-find.sh
+        . "$RELEASE_DIR/bin/deploy/wp-find.sh"
+        WP_CLI="$(pkde_find_wp "$RELEASE_DIR/bin/deploy" || true)"
+        [ -n "$WP_CLI" ] && WP_CLI="${WP_CLI%%|*}" || WP_CLI=/usr/local/bin/wp
+    elif [ -f "$RELEASE_DIR/bin/deploy/wp-cli.phar" ]; then WP_CLI="$RELEASE_DIR/bin/deploy/wp-cli.phar"
     elif [ -f "$HOME/bin/wp" ]; then WP_CLI="$HOME/bin/wp"; else WP_CLI=/usr/local/bin/wp; fi
 fi
 echo "WP-CLI: $WP_CLI"
@@ -151,7 +163,7 @@ fi
 # switch, and a site with shared storage gets no config, events or routes cache at all: a cache of one release has no place in storage that all releases share.
 acorn_storage_dir() { # prints the shared Acorn storage folder, or nothing when the site keeps it inside each release
     local p
-    p="$(sed -n 's/^ACORN_STORAGE_PATH=//p' "$SHARED_DIR/.env" 2>/dev/null | tr -d "\"'\r" | tail -1)" || p=""
+    p="$(env_value ACORN_STORAGE_PATH)" || p=""
     case "$p" in /*) ;; *) p="" ;; esac
     if [ -z "$p" ] && [ -d "$SHARED_DIR/acorn-storage" ]; then p="$SHARED_DIR/acorn-storage"; fi
     printf '%s' "$p"
@@ -238,7 +250,7 @@ rel_ln "$SHARED_DIR/.env" "$RELEASE_DIR/.env"
 # OPcache resolve the real path on each lookup (the realpath cache keeps that cheap). The reset below stays as the second line of defence, and the fresh render
 # check proves the result. A host that locks the value shows it in the "Web PHP:" line (revalidate_path=0 although this block is there). Opt out with
 # PKDE_OPCACHE_REVALIDATE_PATH=0 in shared/.env. A first deploy that adds the block takes effect when the pool next reads .user.ini (user_ini.cache_ttl, 300 s).
-PKDE_OPCACHE_REVALIDATE_PATH_FLAG="$(sed -n 's/^PKDE_OPCACHE_REVALIDATE_PATH=//p' "$SHARED_DIR/.env" 2>/dev/null | tr -d "\"'\r" | tail -1)" || PKDE_OPCACHE_REVALIDATE_PATH_FLAG=""
+PKDE_OPCACHE_REVALIDATE_PATH_FLAG="$(env_value PKDE_OPCACHE_REVALIDATE_PATH)" || PKDE_OPCACHE_REVALIDATE_PATH_FLAG=""
 if [ "$PKDE_OPCACHE_REVALIDATE_PATH_FLAG" != 0 ]; then
     mkdir -p "$RELEASE_DIR/web"
     ini="$RELEASE_DIR/web/.user.ini"
@@ -338,7 +350,7 @@ fi
 # Every web request of a switch or a rollback goes through this, so a manual rollback resets the web PHP behind the gate too (a site staging: "could not request the opcache reset 401").
 gate_curl() {
     local gate
-    gate="$(sed -n 's/^STAGING_GATE_AUTH=//p' "$SHARED_DIR/.env" 2>/dev/null | tr -d "\"'\r" | tail -1)" || gate=""
+    gate="$(env_value STAGING_GATE_AUTH)" || gate=""
     if [ -n "$gate" ]; then
         printf 'user = "%s"\n' "$(printf '%s' "$gate" | sed 's/\\/\\\\/g; s/"/\\"/g')" | curl --config - "$@"
     else
@@ -381,7 +393,7 @@ hit_all_workers() {
         done
         # wait for OUR requests only: a bare `wait` would also wait for any other background job of this run
         # shellcheck disable=SC2086
-        wait $bg
+        wait $bg || true # best-effort extra hits: `wait` returns the LAST request's status, and under set -e a failed one must not end the activation after the switch
         pids="$(cat "$out"/* 2>/dev/null | sed -n 's/^pool=[^ ]* pid=\([0-9]*\) .*/\1/p' | sort -u)"
         pools="$(cat "$out"/* 2>/dev/null | sed -n 's/^pool=\([^ ]*\) .*/\1/p' | sort -u)"
         rm -rf "$out"
@@ -407,7 +419,7 @@ hit_all_workers() {
 }
 reset_web_opcache() {
     local url token answer first
-    url="$(sed -n 's/^WP_HOME=//p' "$SHARED_DIR/.env" 2>/dev/null | tr -d "\"'\r" | head -1)" || url=""
+    url="$(env_value WP_HOME)" || url=""
     url="${url%/}"
     if [ -z "$url" ] || ! command -v curl >/dev/null 2>&1; then
         echo "WARN: cannot reset the web opcache (needs WP_HOME in $SHARED_DIR/.env and curl)." >&2
@@ -468,7 +480,7 @@ reset_web_opcache() {
 # PKDE_FRESH_RENDER_CHECK in shared/.env: fail (default), warn (a mismatch or a 5xx only warns) or off.
 verify_fresh_render() {
     local url="$1" token="$2" mode expected served manifest page attempt=1 tries=4
-    mode="$(sed -n 's/^PKDE_FRESH_RENDER_CHECK=//p' "$SHARED_DIR/.env" 2>/dev/null | tr -d "\"'\r" | tail -1)" || mode=""
+    mode="$(env_value PKDE_FRESH_RENDER_CHECK)" || mode=""
     case "$mode" in off) echo "Fresh render check: off (PKDE_FRESH_RENDER_CHECK=off)"; return 0 ;; warn) ;; *) mode=fail ;; esac
 
     manifest="$(ls "$RELEASE_DIR"/web/app/themes/*/public/build/manifest.json 2>/dev/null | head -1)" || manifest=""
@@ -480,21 +492,21 @@ verify_fresh_render() {
         return 0
     fi
 
-    local gate code body_file="$(mktemp)" five=0
-    gate="$(sed -n 's/^STAGING_GATE_AUTH=//p' "$SHARED_DIR/.env" 2>/dev/null | tr -d "\"'\r" | tail -1)" || gate=""
+    local gate code body_file="$(mktemp)" hdr_file="$(mktemp)" five=0
+    gate="$(env_value STAGING_GATE_AUTH)" || gate=""
 
     while :; do
         # -w prints the status only; the gate's credentials go to curl on stdin as a config line (backslash and quote escaped), so they are on no command line
         if [ -n "$gate" ]; then
-            code="$(printf 'user = "%s"\n' "$(printf '%s' "$gate" | sed 's/\\/\\\\/g; s/"/\\"/g')" | curl --config - -sSL -o "$body_file" -w '%{http_code}' --max-time 30 -A 'pkde-deploy-fresh-render-check' "$url/?pkde-fresh-render=$token-$attempt" 2>/dev/null)" || code="000"
+            code="$(printf 'user = "%s"\n' "$(printf '%s' "$gate" | sed 's/\\/\\\\/g; s/"/\\"/g')" | curl --config - -sSL -o "$body_file" -D "$hdr_file" -w '%{http_code}' --max-time 30 -A 'pkde-deploy-fresh-render-check' "$url/?pkde-fresh-render=$token-$attempt" 2>/dev/null)" || code="000"
         else
-            code="$(curl -sSL -o "$body_file" -w '%{http_code}' --max-time 30 -A 'pkde-deploy-fresh-render-check' "$url/?pkde-fresh-render=$token-$attempt" 2>/dev/null)" || code="000"
+            code="$(curl -sSL -o "$body_file" -D "$hdr_file" -w '%{http_code}' --max-time 30 -A 'pkde-deploy-fresh-render-check' "$url/?pkde-fresh-render=$token-$attempt" 2>/dev/null)" || code="000"
         fi
         page="$(cat "$body_file" 2>/dev/null)"
         case "$code" in
             200) ;;
             401|403)
-                rm -f "$body_file"
+                rm -f "$body_file" "$hdr_file"
                 if [ -n "$gate" ]; then
                     echo "Fresh render check: skipped, the staging gate answered $code to the credentials in STAGING_GATE_AUTH (shared/.env): check them"
                 else
@@ -502,6 +514,13 @@ verify_fresh_render() {
                 fi
                 return 0 ;;
             5??)
+                # The platform's coming-soon gate (COMING_SOON=true, staging sites before launch) answers EVERY visitor with a 503 that carries its own marker header and
+                # Retry-After: 86400. That is the gate working, not a broken site: nothing can be compared behind it. (WordPress's own maintenance 503 says Retry-After: 600.)
+                if [ "$code" = 503 ] && grep -qiE '^x-pkde-coming-soon:|^retry-after: *86400' "$hdr_file" 2>/dev/null; then
+                    rm -f "$body_file" "$hdr_file"
+                    echo "Fresh render check: skipped: the site is behind the coming-soon gate (HTTP 503, Retry-After 86400); it cannot be compared here"
+                    return 0
+                fi
                 # A 500 can be one worker that still holds the previous release's realpath cache (it answers fine a moment later: a site staging). Look again a few times, with the
                 # opcache reset and a short pause, before calling the site broken.
                 if [ "$five" -lt "${PKDE_FRESH_RENDER_5XX_RETRIES:-3}" ]; then
@@ -512,7 +531,7 @@ verify_fresh_render() {
                     sleep "${PKDE_FRESH_RENDER_PAUSE:-5}"
                     continue
                 fi
-                rm -f "$body_file"
+                rm -f "$body_file" "$hdr_file"
                 echo "WARN: ================================================================" >&2
                 echo "WARN: BROKEN SITE: the home page of $url answers HTTP $code after release $RELEASE was activated." >&2
                 echo "WARN: the release is live; read the PHP error log, or roll back: bash $BASE/activate-release.sh $BASE previous" >&2
@@ -520,20 +539,20 @@ verify_fresh_render() {
                 [ "$mode" = fail ] && printf '%s\n%s\n' "$RELEASE" "http$code" > "$OPCACHE_STALE_MARKER"
                 return 0 ;;
             *)
-                rm -f "$body_file"
+                rm -f "$body_file" "$hdr_file"
                 echo "Fresh render check: not done, the home page could not be fetched (HTTP $code)" >&2
                 return 0 ;;
         esac
         served="$(printf '%s' "$page" | grep -o 'assets/app-[A-Za-z0-9_-]*\.css' | head -1)" || served=""
         served="${served##*/}"
         if [ -z "$served" ]; then
-            rm -f "$body_file"
+            rm -f "$body_file" "$hdr_file"
             echo "Fresh render check: not done, the page links no app-<hash>.css stylesheet"
             return 0
         fi
         [ "$five" -gt 0 ] && echo "WARN: the home page answered a 5xx $five time(s) and then answered 200: a PHP worker had not dropped the previous release's cache yet; it is fine now." >&2
         if [ "$served" = "$expected" ]; then
-            rm -f "$body_file"
+            rm -f "$body_file" "$hdr_file"
             echo "Fresh render check: the uncached home page links $served, as this release's manifest does"
             return 0
         fi
@@ -551,7 +570,7 @@ verify_fresh_render() {
     echo "WARN: check opcache.restrict_api / opcache.revalidate_path / realpath_cache_ttl and whether more than one PHP pool serves the site (see the Web PHP lines above)," >&2
     echo "WARN: restart PHP for the package in the My20i panel, then request the site and re-run this check by hand." >&2
     echo "WARN: ================================================================" >&2
-    rm -f "$body_file"
+    rm -f "$body_file" "$hdr_file"
     if [ "$mode" = fail ]; then
         printf '%s\n%s\n' "$RELEASE" "stale" > "$OPCACHE_STALE_MARKER"
     fi
@@ -622,8 +641,8 @@ if ! grep -q '# BEGIN Upload Hardening' "$HTACCESS"; then
 # BEGIN Upload Hardening
 <IfModule mod_rewrite.c>
 RewriteEngine On
-RewriteRule ^app/uploads/.*\.(?:php[0-9]?|phtml|phar)$ - [F,L]
-RewriteRule ^app/themes/[^/]+/.*\.php$ - [F,L]
+RewriteRule ^app/uploads/.*\.(?:php[0-9]?|phtml|phar)$ - [F,L,NC]
+RewriteRule ^app/themes/[^/]+/.*\.php$ - [F,L,NC]
 </IfModule>
 <IfModule mod_headers.c>
 <FilesMatch "\.svgz?$">
@@ -634,6 +653,11 @@ Header set Content-Security-Policy "default-src 'none'; img-src data:; style-src
 # END Upload Hardening
 EOF
     echo "Added the Upload Hardening block to $HTACCESS"
+elif awk '/# BEGIN Upload Hardening/{f=1} f && /^RewriteRule \^app\/(uploads|themes)\// && !/NC\]/ {bad=1} /# END Upload Hardening/{f=0} END{exit bad ? 0 : 1}' "$HTACCESS"; then
+    # A block from before the case-insensitive match: Apache maps x.PHP to PHP too, but a RewriteRule pattern is case-sensitive, so x.PHP in uploads was not denied.
+    awk '/# BEGIN Upload Hardening/{f=1} f && /^RewriteRule \^app\/(uploads|themes)\// && !/NC\]/ {sub(/\[F,L\]/, "[F,L,NC]")} /# END Upload Hardening/{f=0} {print}' "$HTACCESS" >"$HTACCESS.new" && cat "$HTACCESS.new" >"$HTACCESS"
+    rm -f "$HTACCESS.new"
+    echo "Made the Upload Hardening rules case-insensitive (NC) in $HTACCESS"
 fi
 
 # Long-lived caching for the content-hashed Vite output: public/build/assets/ and the self-hosted fonts under
@@ -711,6 +735,10 @@ fi
 #    pattern counts occurrences with an atomic group, so it cannot backtrack, and is anchored at the start so the engine does not rescan from every position (an unanchored version took 650 ms on a 7 kB string): ^(?>.*?(?:^|&)sage_filter_){120}.
 #  - A site that really uses WooCommerce's layered-nav widgets or its Product Filter blocks deletes this block from its shared .htaccess and keeps
 #    it out (the block is only added when its marker is missing; delete the lines, leave a "# BEGIN Query Flood Guard" comment to keep it from coming back).
+#  - BEST EFFORT, by decision: mod_rewrite sees the raw query string, and WordPress decodes it afterwards, so a request that spells the name with percent-escapes
+#    (filter%5Fcolour=a, %66ilter_colour=a) is not matched and still runs the query. Listing the encoded spellings is endless (any letter can be escaped) and a decoded
+#    check would need WordPress booted, which is what the rule exists to avoid. The flood this answers followed the plain-named links WooCommerce itself prints, which the
+#    rule stops. A bot that encodes its names on purpose is a different attack (rate limiting, Cloudflare); tests/deploy/flood-guard-apache.test.sh pins this edge on purpose.
 # Wrapped in <IfModule>: no mod_rewrite = no protection, never a 500. Re-added when W3TC or Wordfence rewrite the file and drop it.
 if ! grep -q '# BEGIN Query Flood Guard' "$HTACCESS"; then
     cat >"$HTACCESS.guard" <<'EOF'
@@ -787,7 +815,7 @@ fi
 # the rest never reach PHP, so only the web server can cover them. The block is ADDED where WP_ENV is staging or any other non-production
 # value and REMOVED where it is production or unset, so a staging .htaccess copied to production cannot keep the site out of search.
 # Re-asserted every release (W3TC drops blocks it does not know). Wrapped in <IfModule>: no mod_headers = no header, never a 500.
-WP_ENV_VALUE="$(sed -n 's/^WP_ENV=//p' "$SHARED_DIR/.env" 2>/dev/null | tr -d "\"'\r" | head -1)" || WP_ENV_VALUE=""
+WP_ENV_VALUE="$(env_value WP_ENV)" || WP_ENV_VALUE=""
 if [ -n "$WP_ENV_VALUE" ] && [ "$WP_ENV_VALUE" != "production" ]; then
     if ! grep -q '# BEGIN Staging Noindex' "$HTACCESS"; then
         cat >>"$HTACCESS" <<'EOF'
@@ -811,7 +839,7 @@ fi
 # already live); the warning names the path so a person can look. Skipped without WP_HOME or curl.
 probe_hardening() {
     local url token code path expected failed=0 theme muplugin upload_file="" probes=()
-    url="$(sed -n 's/^WP_HOME=//p' "$SHARED_DIR/.env" 2>/dev/null | tr -d "\"'\r" | head -1)" || url=""
+    url="$(env_value WP_HOME)" || url=""
     url="${url%/}"
     if [ -z "$url" ] || ! command -v curl >/dev/null 2>&1; then
         echo "WARN: hardening probe skipped (needs WP_HOME in $SHARED_DIR/.env and curl): the .htaccess deny rules were NOT verified." >&2

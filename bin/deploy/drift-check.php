@@ -125,47 +125,7 @@ function pkde_drift_personal_views(string $dir): array
 }
 
 /**
- * How many lines of two texts are not in the other (a set difference both ways, so a moved line costs nothing and an added or changed one counts). Pure.
- */
-function pkde_drift_line_diff(string $a, string $b): int
-{
-    $lines = fn(string $text) => array_values(array_filter(array_map('trim', explode("\n", $text)), fn($l) => $l !== ''));
-    $left = $lines($a);
-    $right = $lines($b);
-
-    return count(array_diff($left, $right)) + count(array_diff($right, $left));
-}
-
-/**
- * The theme's overrides of kit views (resources/views/vendor/pkde-kit/**) against the kit's current view of the same path: how many lines differ, and whether
- * the override is identical to the kit's (then it can be deleted). A copy of a view falls behind the kit without any test failing (a site's category tiles lost the "Shop all"
- * tile, a site's product card lost the rating position); this makes it visible. Read only. Returns path => lines that differ (0 = identical), or null when there is no kit.
- *
- * @return array<string, int>|null
- */
-function pkde_drift_kit_overrides(string $themeDir): ?array
-{
-    $overrides = $themeDir . '/resources/views/vendor/pkde-kit';
-    $kit = $themeDir . '/vendor/pkde/sage-kit/resources/views';
-    if (! is_dir($overrides) || ! is_dir($kit)) {
-        return is_dir($overrides) ? null : [];
-    }
-
-    $found = [];
-    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($overrides, FilesystemIterator::SKIP_DOTS)) as $file) {
-        if (! $file->isFile() || ! str_ends_with($file->getFilename(), '.blade.php')) {
-            continue;
-        }
-        $relative = ltrim(substr($file->getPathname(), strlen($overrides)), '/');
-        $original = $kit . '/' . $relative;
-        $found[$relative] = is_file($original) ? pkde_drift_line_diff((string) file_get_contents($file->getPathname()), (string) file_get_contents($original)) : -1; // -1: the kit has no such view
-    }
-    ksort($found);
-
-    return $found;
-}
-
-/**
+ * The theme's overrides of kit views (resources/views/vendor/pkde-kit/**
  * The Contact Form 7 lookup keys the theme asks for (App\form_id('x'), App\form_shortcode('x')) and the files that still find a form by its title.
  * Read only; scans the theme's PHP and Blade files in the given directories. Returns ['keys' => list<string>, 'by_title' => list<string> relative paths].
  *
@@ -399,38 +359,6 @@ function pkde_drift_legal_facts(): ?array
  *
  * @return array<string, mixed>|null
  */
-/** The declared buttons (resources/generated/buttons.php), false when the site declares none, null for a kit older than the button system. */
-function pkde_drift_buttons_facts(string $themeDir): array|false|null
-{
-    if (! is_file($themeDir . '/resources/generated/shape.php')) {
-        return null; // no shape file either: a kit older than
-    }
-
-    $file = $themeDir . '/resources/generated/buttons.php';
-
-    if (! is_file($file)) {
-        return false;
-    }
-
-    $buttons = include $file;
-
-    return is_array($buttons) ? $buttons : false;
-}
-
-/** The shape tokens the theme was generated with (resources/generated/shape.php of the kit), or null without that file. */
-function pkde_drift_shape_facts(string $themeDir): ?array
-{
-    $file = $themeDir . '/resources/generated/shape.php';
-
-    if (! is_file($file)) {
-        return null;
-    }
-
-    $shape = include $file;
-
-    return is_array($shape) ? $shape : null;
-}
-
 function pkde_drift_faq_facts(): ?array
 {
     global $wpdb;
@@ -495,12 +423,10 @@ function pkde_drift_evaluate(array $f): array
 {
     $dev = in_array($f['env'] ?? 'production', ['development', 'local'], true);
     $out = [];
-    // Only what needs a decision is printed: PASS, SKIP, WARN and FAIL. INFO rows (what a kit feature is set to, which overrides exist, a plugin list) were dropped:
+    // Only what needs a decision is printed: PASS, SKIP, WARN and FAIL. There are no INFO rows (what a kit feature is set to, which overrides exist, a plugin list): they were dropped:
     // they were never a reason to act, and a long list hides the one row that is.
     $add = function (string $status, string $check, string $detail = '') use (&$out) {
-        if ($status !== 'INFO') {
-            $out[] = [$status, $check, $detail];
-        }
+        $out[] = [$status, $check, $detail];
     };
     $cmp = function (string $check, bool $ok, string $detail = '', bool $devSkip = false) use ($add, $dev) {
         $add($ok ? 'PASS' : ($devSkip && $dev ? 'SKIP' : 'FAIL'), $check, $ok ? '' : $detail);
@@ -661,12 +587,11 @@ function pkde_drift_evaluate(array $f): array
         }
     }
 
-    // Shop filters: the groups a shop declares in config/shop-filters.php must all resolve; an INFO row lists them so a change between releases shows.
+    // Shop filters: the groups a shop declares in config/shop-filters.php must all resolve.
     if (! empty($f['woocommerce_active']) && is_array($f['shop_filters'] ?? null)) {
         $sf = $f['shop_filters'];
         $missing = (array) ($sf['invalid'] ?? []);
         $cmp('Shop filters: declared groups resolve', $missing === [], 'skipped (not a product taxonomy, price or stock): ' . implode(', ', $missing) . ': fix config/shop-filters.php');
-        $add('INFO', 'Shop filters: groups', ((bool) ($sf['declared'] ?? false) ? 'declared' : 'not declared (the kit\'s defaults)') . ': ' . implode(', ', (array) ($sf['groups'] ?? [])));
     }
 
     // REST users: an anonymous GET of the user routes must not list anybody (401, 403 or 404; the platform module rest-users-private answers 404 in every environment)
@@ -680,12 +605,12 @@ function pkde_drift_evaluate(array $f): array
         }
     }
 
-    // Author archives: closed for users without an allowed role by the platform module; INFO when real authors lack the role (their archive is a 404 by design)
+    // Author archives: closed for users without an allowed role by the platform module; a real author without the role is a FAIL (their archive is a 404 by design)
     if (is_array($f['author_archive'] ?? null)) {
         $aa = $f['author_archive'];
         $cmp('Author archives are closed for users without an allowed role (platform module author-archives)', ! empty($aa['module']), 'the pkde-platform module author-archives is not loaded: bump pkde/platform to 2026.11.13 or later');
         $without = (int) ($aa['without_role'] ?? 0);
-        // FAIL, not INFO: wp-admin's profile form has ONE role dropdown, so saving the profile of an administrator who was given the author role as a second role
+        // A FAIL: wp-admin's profile form has ONE role dropdown, so saving the profile of an administrator who was given the author role as a second role
         // silently drops it. A user with published posts and no allowed role has a 404 archive and a byline that links home.
         $cmp('Every user with published posts has an allowed author role', $without === 0, $without . ' of ' . (int) ($aa['authors'] ?? 0) . ' users with published posts hold none of (' . implode(', ', (array) ($aa['roles'] ?? [])) . '): add the role without removing theirs (wp user add-role <ID> author), or set AUTHOR_ARCHIVE_ROLES in .env');
         if (array_key_exists('slug_equals_login', $aa)) {
@@ -828,7 +753,6 @@ function pkde_drift_evaluate(array $f): array
     $cmp('Turnstile on all Contact Form 7 forms (cfturnstile_cf7_all)', (string) ($ts['cf7_all'] ?? '') === '1' || ! ($f['cf7_active'] ?? false), 'expected 1, got ' . (string) ($ts['cf7_all'] ?? '(unset)'), true);
     $cmp('Turnstile site and secret keys present', ($ts['keys_present'] ?? false) === true, 'a key is missing (values are never printed)', true);
     $cmp('Turnstile keys tested in wp-admin (cfturnstile_tested)', ($ts['tested'] ?? '') === 'yes', 'expected yes, got ' . (string) ($ts['tested'] ?? '(unset)'), true);
-    $add('INFO', 'Turnstile cfturnstile_reset', 'is ' . ((string) ($ts['reset'] ?? '') === '1' ? 'on' : 'off') . ' (no standard decided)');
 
     // WPS Hide Login
     $hl = $f['hide_login'] ?? [];
@@ -866,20 +790,11 @@ function pkde_drift_evaluate(array $f): array
     // FAQs: the post type is not a public thing, the right people manage it, the old hand-typed blocks and empty groups are listed. Only when the facts carry the key.
     if (array_key_exists('faq', $f)) {
         $q = $f['faq'];
-        if (! is_array($q)) {
-            $add('INFO', 'FAQs post type', 'the platform faq module is not loaded (an older platform release, or PKDE_PLATFORM_DISABLE names it)');
-        } else {
+        if (is_array($q)) {
             $cmp('FAQs: no public URL, archive or search', empty($q['public']) && empty($q['rewrite']) && empty($q['has_archive']), 'the pkde_faq post type is public, publicly queryable, has an archive or a rewrite');
             $cmp('FAQs: not listed in the sitemap', empty($q['in_sitemap']), 'pkde_faq is in the sitemap');
             $missing = array_keys(array_filter(['Administrator lacks manage_pkde_faqs' => empty($q['admin_cap']), 'the SEO role is missing' => empty($q['seo_role']), 'the SEO role lacks manage_pkde_faqs' => ! empty($q['seo_role']) && empty($q['seo_cap']), 'Editors have manage_pkde_faqs' => ! empty($q['editor_cap'])]));
             $cmp('FAQs: Administrators and the SEO role manage them, Editors do not', $missing === [], implode('; ', $missing) . ' (the platform faq module installs the capability and the role)');
-            if (! empty($q['typed_blocks'])) {
-                $list = [];
-                foreach ((array) $q['typed_blocks'] as $slug => $n) {
-                    $list[] = "$slug ($n)";
-                }
-                $add('INFO', 'FAQ blocks still typed by hand', count($list) . ' page(s): ' . implode(', ', $list) . ' (bin/deploy/faq-migrate.php plan, then apply with the approved mapping)');
-            }
             if (! empty($q['empty_groups'])) {
                 $add('WARN', 'FAQ groups with no published FAQ', implode(', ', (array) $q['empty_groups']));
             }
@@ -890,13 +805,8 @@ function pkde_drift_evaluate(array $f): array
     // differs from Site details is flagged (Site details overrides it in the output). Only when the facts carry the key.
     if (array_key_exists('site_details', $f)) {
         $sd = $f['site_details'];
-        if (! is_array($sd)) {
-            $add('INFO', 'Site details', 'the platform site-details module is not loaded (an older platform release, or PKDE_PLATFORM_DISABLE names it)');
-        } else {
+        if (is_array($sd)) {
             $cmp('Site details: the required fields for a ' . $sd['type'] . ' are present', empty($sd['missing']), 'missing: ' . implode(', ', (array) $sd['missing']) . ' (Settings > Site details)');
-            if (! empty($sd['differs'])) {
-                $add('INFO', 'Site details differing from the declaration', implode(', ', (array) $sd['differs']) . ' (edited in wp-admin; the declaration only seeds an unlocked field)');
-            }
             if (! empty($sd['legacy'])) {
                 $add('WARN', 'Site details not migrated; reading legacy client_* values', implode(', ', (array) $sd['legacy']) . ' come from the old client_* options, so the site shows them but they cannot be edited in Settings > Site details yet: run bin/deploy/site-details-migrate.php plan, then apply');
             }
@@ -910,9 +820,7 @@ function pkde_drift_evaluate(array $f): array
     // published document, an effective date on each, no address shared with a Page. Only when the facts carry the key.
     if (array_key_exists('legal', $f)) {
         $l = $f['legal'];
-        if (! is_array($l)) {
-            $add('INFO', 'Legal documents', 'the platform legal module is not loaded (an older platform release, or PKDE_PLATFORM_DISABLE names it)');
-        } else {
+        if (is_array($l)) {
             $has = fn(string $type) => ! empty($l['types'][$type]);
             $shop = ! empty($f['woocommerce_active']);
             $cmp('Legal: a Privacy document is published', $has('privacy'), 'no published legal document of type privacy (bin/deploy/legal-migrate.php plan)');
@@ -936,12 +844,10 @@ function pkde_drift_evaluate(array $f): array
     }
 
     // The block editor by role (platform module editor-settings): what a non-Administrator is offered. Only when the facts carry the key
-    // (an older drift run does not); a platform without the module is an INFO row, not a failure.
+    // (an older drift run does not); a platform without the module has no row, not a failure.
     if (array_key_exists('editor_settings', $f)) {
         $e = $f['editor_settings'];
-        if (! is_array($e)) {
-            $add('INFO', 'Block editor settings by role', 'the platform editor-settings module is not loaded (an older platform release, or PKDE_PLATFORM_DISABLE names it)');
-        } else {
+        if (is_array($e)) {
             $cmp('Block editor: an Editor cannot lock or unlock blocks', empty($e['can_lock']), 'canLockBlocks is on for a user who is not an Administrator');
             $cmp('Block editor: custom colours and gradients are for Administrators only', empty($e['custom_colors']), 'the full colour picker is on for a user who is not an Administrator');
             $cmp('Block editor: remote block patterns are off', empty($e['remote_patterns']), "core's pattern directory is still loaded");
@@ -949,7 +855,7 @@ function pkde_drift_evaluate(array $f): array
         }
     }
 
-    // Form lookup keys: INFO for which forms carry one; FAIL only when a theme file asks App\form_id('x') and no form has that key; INFO for a title lookup left over.
+    // Form lookup keys: FAIL only when a theme file asks App\form_id('x') and no form has that key.
     if ($f['cf7_active'] ?? false) {
         $tagged = [];
         foreach ($f['cf7_forms'] ?? [] as $form) {
@@ -957,17 +863,9 @@ function pkde_drift_evaluate(array $f): array
                 $tagged[(string) $form['key']] = (int) ($form['id'] ?? 0);
             }
         }
-        $list = [];
-        foreach ($tagged as $key => $id) {
-            $list[] = "$key (#$id)";
-        }
-        $add('INFO', 'CF7 forms with a lookup key (_pkde_form_key)', $list === [] ? 'none' : implode(', ', $list));
         $usage = (array) ($f['cf7_key_usage'] ?? []);
         foreach ((array) ($usage['keys'] ?? []) as $key) {
             $cmp("A theme file asks for CF7 form key \"$key\": a form carries it", isset($tagged[$key]), 'no form has _pkde_form_key = ' . $key . ': run bin/deploy/cf7-form-key.php ' . $key . '="<the form\'s title>" (it tags the form and prints its ID)');
-        }
-        if (! empty($usage['by_title'])) {
-            $add('INFO', 'A theme file still finds a CF7 form by its title', implode(', ', (array) $usage['by_title']) . ': a rename of the form breaks it; use \\App\\form_id(\'key\') (pkde-sage-kit 2026.11.19.2)');
         }
     }
 
@@ -1022,15 +920,10 @@ function pkde_drift_evaluate(array $f): array
         }
         $cmp('Post SMTP configured and ready', $missing === [], implode('; ', $missing), true);
     }
-    $extra = array_values(array_diff($active, $expected, pkde_drift_seo_plugins(), ['contact-form-7', 'woocommerce', 'wps-hide-login', 'post-smtp', 'simple-cloudflare-turnstile']));
-    if ($extra !== []) {
-        $add('INFO', 'Other active plugins', implode(', ', $extra));
-    }
 
     return $out;
 }
 
-/** Reads the facts from WordPress. Only reads; secrets are reduced to presence. */
 /** Rows in Relevanssi's index table (0 when the table does not exist yet). */
 function pkde_drift_relevanssi_indexed(): int
 {
@@ -1320,6 +1213,7 @@ function pkde_drift_seo_probe(): array
     return $out;
 }
 
+/** Reads the facts from WordPress. Only reads; secrets are reduced to presence. */
 function pkde_drift_collect(): array
 {
     $wfKeys = array_merge(array_keys(pkde_drift_wordfence_standard()), ['alertEmails']);
@@ -1421,16 +1315,12 @@ function pkde_drift_collect(): array
         'cache_basket_visitors' => pkde_w3tc_cache_basket_visitors(),
         'kit_cache_safe' => function_exists('App\\no_page_cache'),
         'personal_views' => pkde_drift_personal_views(get_template_directory() . '/resources/views'),
-        'kit_overrides' => pkde_drift_kit_overrides(get_template_directory()),
         'editor_settings' => pkde_drift_editor_settings_facts(),
         'editor_catalog' => pkde_drift_editor_catalog_facts(),
         'global_blocks' => pkde_drift_global_blocks_facts(),
         'faq' => pkde_drift_faq_facts(),
         'legal' => pkde_drift_legal_facts(),
         'site_details' => pkde_drift_site_details_facts(),
-        'motion' => function_exists('App\\motion_mode') ? App\motion_mode() : null,
-        'shape' => pkde_drift_shape_facts(get_template_directory()),
-        'buttons' => pkde_drift_buttons_facts(get_template_directory()),
         'turnstile' => [
             'appearance' => get_option('cfturnstile_appearance', 'always'),
             'login' => get_option('cfturnstile_login'),

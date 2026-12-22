@@ -80,6 +80,7 @@ cat > "$T/work/bin/deploy/activate-release.sh" <<'EOF'
 echo "activated $*" >> "$(dirname "$0")/activated.log"
 case "$*" in *" post")
   [ -f "$(dirname "$0")/fail-post" ] && exit 7
+  [ -f "$(dirname "$0")/broken-post" ] && exit 3
   # drop-post-N: the connection is cut (the sshd session process is killed, as 20i's gateway closes it) the first N times the post exec is called
   if [ -f "$(dirname "$0")/drop-post" ]; then
     n="$(cat "$(dirname "$0")/drop-post")"
@@ -137,6 +138,14 @@ echo 2 > "$T/server/deploy/drop-post"; : > "$T/summary4.md"
 ( cd "$T/work" && POST_RETRY_WAIT=0 GITHUB_STEP_SUMMARY="$T/summary4.md" bash "$T/step.sh" > "$T/step4.log" 2>&1 ); rc4=$?
 check "connection lost twice: exactly one retry, then 'did NOT run to the end' (exit 255) and the step still exits 0" "[ $rc4 -eq 0 ] && [ \"\$(grep -c 'connection to the server was lost during the post-steps exec' '$T/step4.log')\" = 1 ] && grep -q 'did NOT run to the end' '$T/step4.log' && grep -q '(exit 255)' '$T/step4.log' && grep -q 'Post steps NOT run to the end' '$T/summary4.md'"
 rm -f "$T/server/deploy/drop-post"
+
+# exit 3 from the post exec (BROKEN SITE / STALE RELEASE) is the script's own verdict: the run ends RED (step exit 1) with an error annotation and a summary block
+touch "$T/server/deploy/broken-post"; : > "$T/summary5.md"
+( cd "$T/work" && GITHUB_STEP_SUMMARY="$T/summary5.md" bash "$T/step.sh" > "$T/step5.log" 2>&1 ); rc5=$?
+check "post exec exit 3: the step FAILS (exit 1), says BROKEN or STALE and names the rollback command" "[ $rc5 -eq 1 ] && grep -q '::error::Release .* is live but the site is BROKEN or STALE' '$T/step5.log' && grep -q 'activate-release.sh .* previous' '$T/step5.log'"
+check "and the run summary has the 'Deploy FAILED' block" "grep -q 'Deploy FAILED: broken site or stale release' '$T/summary5.md'"
+check "exit 3 is not retried" "! grep -q 'lost during the post-steps exec' '$T/step5.log'"
+rm -f "$T/server/deploy/broken-post"
 
 echo "RESULT: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

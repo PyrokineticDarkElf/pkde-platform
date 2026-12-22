@@ -293,6 +293,18 @@ jobs:
           fi
           if [ "$post_rc" -eq 0 ]; then
             echo "Post-steps exec took $(( $(date +%s) - t_post ))s"
+          elif [ "$post_rc" -eq 3 ]; then
+            # Exit 3 is the script's own verdict, given at the END of the post exec (every other post step has run): the fresh render check found the home page answering 5xx
+            # (BROKEN SITE) or the web PHP still serving the previous release (STALE RELEASE). The release is live and nothing is rolled back here, but a person must look: the run ends red.
+            echo "::error::Release $release is live but the site is BROKEN or STALE (the post-steps exec exited 3 after $(( $(date +%s) - t_post ))s): read the BROKEN SITE / STALE RELEASE lines above, or roll back: bash $DEPLOY_PATH/activate-release.sh $DEPLOY_PATH previous"
+            {
+              echo "### Deploy FAILED: broken site or stale release"
+              echo
+              echo "Release \`$release\` is live, but the fresh render check failed: the home page answers 5xx, or the web PHP still serves the previous release. The other post steps ran. Read the BROKEN SITE or STALE RELEASE lines in the step log. To go back to the previous release:"
+              echo
+              echo "    bash $DEPLOY_PATH/activate-release.sh $DEPLOY_PATH previous"
+            } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+            deploy_failed=1
           else
             echo "::warning::The post-steps exec failed after $(( $(date +%s) - t_post ))s (exit $post_rc); release $release is live but its post steps did NOT run to the end. Re-run: $post_cmd"
             {
@@ -303,3 +315,4 @@ jobs:
               echo "    $post_cmd"
             } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
           fi
+          [ -z "${deploy_failed:-}" ] || exit 1
