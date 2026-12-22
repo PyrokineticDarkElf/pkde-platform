@@ -4,6 +4,7 @@
 
 **Deploy tooling round (the activation path, the checks and the finder).**
 - One WP-CLI finder, `bin/deploy/wp-find.sh` (`WP_CLI`, the shipped phar, `wp` on the PATH, the system install, `~/bin/wp`), used by `wp.sh`, `activate-release.sh` and the WAF script (which now runs through `wp.sh`).
+- The deploy step opens a FRESH SSH connection for each phase (20i refuses a new command on a connection older than about 60 s): `activate-release.sh` is copied before the build upload, the activation and the post steps each get a new connection, and a retry of a transport step opens a new one too (`RETRY_BEFORE_RETRY`). `ssh-mux.test.sh` imitates the refusal with a gate; the single-connection step fails it.
 - The deploy step ends the run RED when the post exec exits 3 (BROKEN SITE or STALE RELEASE), with a summary block; any other post failure still warns.
 - A failed best-effort probe request no longer ends the activation after the symlink switch (`wait $bg || true`); a test makes the last parallel request fail.
 - The fresh render check says plainly that it was skipped behind the coming-soon gate (the gate answers 503 with an `X-Pkde-Coming-Soon` header); `env_value` is one helper for the `.env` reads.
