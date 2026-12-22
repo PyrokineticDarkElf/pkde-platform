@@ -12,7 +12,8 @@ pass=0; fail=0
 check() { if [ "$2" = "$3" ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1 (expected '$3', got '$2')"; fi; }
 
 # the function under test, taken from the script
-sed -n '/^gate_curl() {/,/^}/p' "$REPO_ROOT/bin/deploy/activate-release.sh" > "$T/fn.sh"
+# (gate_curl reads the .env through env_value, a one-line function of the same script)
+{ grep '^env_value() ' "$REPO_ROOT/bin/deploy/activate-release.sh"; sed -n '/^gate_curl() {/,/^}/p' "$REPO_ROOT/bin/deploy/activate-release.sh"; } > "$T/fn.sh"
 check "gate_curl is defined in activate-release.sh" "$(grep -c '^gate_curl() {' "$T/fn.sh")" 1
 
 # a fake curl: records its arguments and stdin
