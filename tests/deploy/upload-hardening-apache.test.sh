@@ -8,6 +8,7 @@ set -uo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1 || { echo "SKIP: docker is not available"; exit 0; }
 T="$(mktemp -d)" || exit 2
+chmod 755 "$T" # mktemp makes it 0700: on a Linux runner the httpd container (another user) could not read the docroot and answered 403 to everything
 case "$(cd "$T" && pwd -P)/" in "$REPO_ROOT"/*) echo "REFUSING TO RUN: sandbox inside the repository" >&2; exit 2 ;; esac
 T="$(cd "$T" && pwd -P)"
 CID=""
