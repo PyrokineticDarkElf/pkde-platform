@@ -23,6 +23,50 @@ function svg_upload_needs_sanitising(array $file): bool
     return $type === 'image/svg+xml' || $extension === 'svg';
 }
 
+/**
+ * Sanitises the uploaded file IN PLACE and returns the upload array; on any failure it sets `error`, which makes WordPress reject the upload. An SVG that
+ * cannot be read, cannot be sanitised or cannot be written back is never accepted: the unsanitised bytes would still be in the temp file. The writer is a
+ * parameter so a test can make the write fail (file permissions do not stop a root user).
+ *
+ * @param  array{tmp_name?: string, name?: string, type?: string, error?: mixed}  $file
+ * @param  (callable(string, string): int|false)|null  $write
+ */
+function svg_upload_sanitise(array $file, ?callable $write = null): array
+{
+    if (empty($file['tmp_name']) || ! svg_upload_needs_sanitising($file)) {
+        return $file;
+    }
+
+    $message = fn(string $text): string => function_exists('__') ? __($text, 'sage') : $text;
+    $write ??= 'file_put_contents';
+    $dirty = is_readable($file['tmp_name']) ? file_get_contents($file['tmp_name']) : false;
+
+    if ($dirty === false) {
+        $file['error'] = $message('Could not read the uploaded SVG file.');
+
+        return $file;
+    }
+
+    // Remote references (external <use href>, xlink:href, CSS url()) are removed too: an SVG that pulls in another origin can track whoever views it
+    // and can carry the other file's script on browsers that load it.
+    $sanitizer = new Sanitizer();
+    $sanitizer->removeRemoteReferences(true);
+    $clean = $sanitizer->sanitize($dirty);
+
+    if ($clean === false) {
+        $file['error'] = $message('This SVG file could not be sanitised and was rejected.');
+
+        return $file;
+    }
+
+    // The write is checked: a failed write (disk full, a read-only temp file) would leave the ORIGINAL, unsanitised bytes to be stored.
+    if ($write($file['tmp_name'], $clean) === false) {
+        $file['error'] = $message('This SVG file could not be saved after sanitising and was rejected.');
+    }
+
+    return $file;
+}
+
 if (! function_exists('add_filter')) {
     return;
 }
@@ -70,35 +114,7 @@ add_filter('wp_check_filetype_and_ext', function (array $data, string $file, str
 // raw body). The decision is by the file name's extension as well as the client-sent type: the type is the visitor's word, so a
 // file named x.svg sent as text/plain, or with no type at all, is still sanitised (WordPress stores it as image/svg+xml, from
 // its extension).
-$sanitizeSvg = function (array $file): array {
-    if (empty($file['tmp_name']) || ! svg_upload_needs_sanitising($file)) {
-        return $file;
-    }
-
-    $dirty = file_get_contents($file['tmp_name']);
-
-    if ($dirty === false) {
-        $file['error'] = __('Could not read the uploaded SVG file.', 'sage');
-
-        return $file;
-    }
-
-    // Remote references (external <use href>, xlink:href, CSS url()) are removed too: an SVG that pulls in another origin can track whoever views it
-    // and can carry the other file's script on browsers that load it.
-    $sanitizer = new Sanitizer();
-    $sanitizer->removeRemoteReferences(true);
-    $clean = $sanitizer->sanitize($dirty);
-
-    if ($clean === false) {
-        $file['error'] = __('This SVG file could not be sanitised and was rejected.', 'sage');
-
-        return $file;
-    }
-
-    file_put_contents($file['tmp_name'], $clean);
-
-    return $file;
-};
+$sanitizeSvg = fn(array $file): array => svg_upload_sanitise($file);
 
 add_filter('wp_handle_upload_prefilter', $sanitizeSvg);
 add_filter('wp_handle_sideload_prefilter', $sanitizeSvg);
