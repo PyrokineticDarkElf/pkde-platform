@@ -70,7 +70,7 @@ permissions:
 
 env:
   # Stamped with the tag by bin/release.sh (in the tagged commit). 'dev' means an untagged checkout: callers must use a tag.
-  PKDE_PLATFORM_VERSION: dev
+  PKDE_PLATFORM_VERSION: 2026.12.23
 
 jobs:
   build:

@@ -26,7 +26,7 @@ permissions:
 
 env:
   # Stamped with the tag by bin/release.sh (in the tagged commit), like deploy.yml.
-  PKDE_PLATFORM_VERSION: dev
+  PKDE_PLATFORM_VERSION: 2026.12.23
 
 jobs:
   audit:
