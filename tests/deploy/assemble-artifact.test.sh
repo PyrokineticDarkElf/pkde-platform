@@ -64,6 +64,17 @@ ln -s ../uploads "$site/dist/web/app/relative-ok"
 (cd "$site" && bash "$REPO_ROOT/bin/deploy/check-artifact.sh" dist >/dev/null 2>&1); check "a relative symlink in the artifact is fine" "$?" 0
 rm "$site/dist/web/app/relative-ok"
 
+# the paths assemble-artifact leaves out are also forbidden by the check (a packaging slip that ships one is caught)
+for item in package-lock.json public/hot bin .editorconfig .gitignore; do
+  theme="$site/dist/web/app/themes/sage"; mkdir -p "$theme/$(dirname "$item")"
+  if [ "$item" = bin ]; then mkdir -p "$theme/bin"; else : > "$theme/$item"; fi
+  out=$(cd "$site" && bash "$REPO_ROOT/bin/deploy/check-artifact.sh" dist 2>&1); status=$?
+  check "check-artifact fails on theme/$item in the artifact" "$status" 1
+  case "$out" in *"themes/sage/$item"*) pass=$((pass + 1)) ;; *) fail=$((fail + 1)); echo "FAIL: theme/$item is not named: $out" ;; esac
+  if [ "$item" = bin ]; then rmdir "$theme/bin"; else rm -f "$theme/$item"; fi
+done
+rmdir "$site/dist/web/app/themes/sage/public" 2>/dev/null || true
+
 rm "$site/dist/web/app/plugins/wordfence/lib/.htaccess"
 out=$(cd "$site" && bash "$REPO_ROOT/bin/deploy/check-artifact.sh" dist 2>&1); status=$?
 check "check-artifact fails when a plugin .htaccess was dropped" "$status" 1

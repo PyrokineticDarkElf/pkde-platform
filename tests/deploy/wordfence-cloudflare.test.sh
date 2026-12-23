@@ -33,6 +33,9 @@ echo "Updated: howGetIPs=REMOTE_ADDR"
 exit "${FAKE_RC:-0}"
 SH
 chmod +x "$T/bin/ssh" "$T/bin/php83"
+# the remote command goes through the release's own wp.sh (the one WP-CLI finder): a release folder with both scripts stands in for <path>/current
+mkdir -p "$T/site/current/bin/deploy"
+cp "$REPO_ROOT/bin/deploy/wp.sh" "$REPO_ROOT/bin/deploy/wp-find.sh" "$T/site/current/bin/deploy/"
 export FAKE_DIR="$T" HOME="$T/home" PATH="$T/bin:$PATH" STAGING_SSH_HOST=h STAGING_SSH_PORT=22 STAGING_SSH_USER=u STAGING_DEPLOY_PATH="$T/site" WP_CLI="$T/wp"
 
 out="$(bash "$S" staging 2>&1)"; rc=$?

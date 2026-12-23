@@ -47,7 +47,7 @@ check "no WP-CLI anywhere: exit 127 and a message that lists where it looked" "[
 
 # the pinned stable phar the release ships next to the script wins over the system install; a pre-release WP-CLI is warned about
 RT="$(cd "$T" && pwd -P)"   # wp.sh prints the resolved path of its folder
-mkdir -p "$T/rel/bin/deploy"; cp "$S" "$T/rel/bin/deploy/wp.sh"; echo "<?php // pinned phar" > "$T/rel/bin/deploy/wp-cli.phar"
+mkdir -p "$T/rel/bin/deploy"; cp "$S" "$T/rel/bin/deploy/wp.sh"; cp "$REPO_ROOT/bin/deploy/wp-find.sh" "$T/rel/bin/deploy/wp-find.sh"; echo "<?php // pinned phar" > "$T/rel/bin/deploy/wp-cli.phar"
 echo "<?php // system phar" > "$T/sys/wp"
 : > "$T/php.log"; env -i HOME="$T/home" PATH="$T/bin:/usr/bin:/bin" WP_CLI_SYSTEM_PATH="$T/sys/wp" "$BASH_BIN" "$T/rel/bin/deploy/wp.sh" plugin list > "$T/out" 2>&1; rc=$?
 check "the pinned phar next to wp.sh wins over the system install and says so" "[ $rc -eq 0 ] && grep -q 'WP-CLI: $RT/rel/bin/deploy/wp-cli.phar (the stable WP-CLI the deploy ships)' '$T/out' && grep -q 'wp-cli.phar plugin list' '$T/php.log'"

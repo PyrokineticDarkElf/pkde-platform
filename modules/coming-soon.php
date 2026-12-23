@@ -32,6 +32,7 @@ add_action('template_redirect', function () {
     status_header(503);
     nocache_headers();
     header('Retry-After: 86400');
+    header('X-Pkde-Coming-Soon: 1'); // the deploy's fresh render check reads this: a gated site is not a broken one
     header('X-Robots-Tag: noindex');
 
     if (function_exists('\Roots\view') && \Roots\view()->exists('coming-soon')) {

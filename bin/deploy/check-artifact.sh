@@ -35,6 +35,11 @@ forbidden=(
     web/wp/license.txt
     web/app/themes/sage/node_modules
     web/app/themes/sage/package.json
+    web/app/themes/sage/package-lock.json
+    web/app/themes/sage/public/hot
+    web/app/themes/sage/bin
+    web/app/themes/sage/.editorconfig
+    web/app/themes/sage/.gitignore
     web/app/themes/sage/vite.config.js
     web/app/themes/sage/docs
     web/app/themes/sage/README.md
@@ -96,6 +101,7 @@ required=(
     bin/deploy/apply-pages.php
     bin/deploy/apply-pages-lib.php
     bin/deploy/wp.sh
+    bin/deploy/wp-find.sh
     bin/deploy/wp-cli.phar
     web/app/themes/sage/public/build/manifest.json
     web/app/themes/sage/vendor/autoload.php
